@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Only used by name from Dart: the resource shrinker would remove it. -->
+<!-- Only used by name, from Dart and from the audio service: the resource
+     shrinker would remove them from the release build. -->
 <resources xmlns:tools="http://schemas.android.com/tools"
-    tools:keep="@drawable/ic_stat_coffee" />
+    tools:keep="@drawable/ic_stat_coffee,@drawable/audio_service_*" />

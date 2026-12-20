@@ -59,6 +59,10 @@
             android:icon="@mipmap/ic_launcher_light"
             android:label="Binary Coffee"
             android:targetActivity=".MainActivity">
+            <!-- An alias does not inherit the settings of its activity. -->
+            <meta-data
+                android:name="flutter_deeplinking_enabled"
+                android:value="false" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
@@ -71,6 +75,10 @@
             android:icon="@mipmap/ic_launcher_dark"
             android:label="Binary Coffee"
             android:targetActivity=".MainActivity">
+            <!-- An alias does not inherit the settings of its activity. -->
+            <meta-data
+                android:name="flutter_deeplinking_enabled"
+                android:value="false" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
