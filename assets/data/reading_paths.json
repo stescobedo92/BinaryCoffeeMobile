@@ -1,0 +1,207 @@
+[
+  {
+    "id": "git",
+    "icon": "git",
+    "title": {
+      "es": "Git y GitHub de cero a experto",
+      "en": "Git and GitHub from scratch"
+    },
+    "description": {
+      "es": "Control de versiones, commits firmados, configuración e integración continua.",
+      "en": "Version control, signed commits, configuration and continuous integration."
+    },
+    "articles": [
+      "hablemos-un-poco-sobre-control-de-versiones-y-gitudvgs",
+      "operaciones-basicas-con-gitfunws",
+      "seguir-y-dejar-de-seguir-archivos-en-gitlkcwd",
+      "mostrando-mi-configuracion-local-de-gitdyzjt",
+      "como-y-por-que-firmar-tus-commitssuyie",
+      "ya-esta-disponible-github-cli-10-instalalosjavs",
+      "integracion-continua-con-github-actions-nodejsmntwo"
+    ]
+  },
+  {
+    "id": "docker",
+    "icon": "docker",
+    "title": {
+      "es": "Docker desde cero",
+      "en": "Docker from scratch"
+    },
+    "description": {
+      "es": "De la instalación a desplegar servicios reales en contenedores.",
+      "en": "From the installation to deploying real services in containers."
+    },
+    "articles": [
+      "instalar-docker-en-ubuntuyuixf",
+      "desplegando-un-proyecto-de-angular-en-dockernotzg",
+      "desplegando-angular-con-docker-segunda-parteazter",
+      "configurar-tus-base-de-datos-de-mongodb-con-dockerqyovh",
+      "integrar-nuestros-proyectos-locales-con-nginx-usando-dockerooruw",
+      "exportarimportar-imagenes-de-docker-desde-y-hacia-un-ficherofbyzl",
+      "configurando-nexus-con-docker-2023vcnns",
+      "desplegando-gitlab-con-docker-de-manera-localycsbi"
+    ]
+  },
+  {
+    "id": "node",
+    "icon": "node",
+    "title": {
+      "es": "APIs con Node.js y Express",
+      "en": "APIs with Node.js and Express"
+    },
+    "description": {
+      "es": "Instala Node, crea un proyecto con Express paso a paso y trabaja con archivos.",
+      "en": "Install Node, build an Express project step by step and work with files."
+    },
+    "articles": [
+      "instalar-node-como-un-proswgns",
+      "crear-un-proyecto-en-nodejs-con-expressxzwfn",
+      "crear-un-proyecto-en-nodejs-con-express-2xnndy",
+      "crear-un-proyecto-en-nodejs-con-express-3hebcf",
+      "manipulacion-de-archivos-con-nodejsgtahz",
+      "compartir-tus-video-en-la-red-localcxtae"
+    ]
+  },
+  {
+    "id": "javascript",
+    "icon": "javascript",
+    "title": {
+      "es": "JavaScript a fondo",
+      "en": "JavaScript in depth"
+    },
+    "description": {
+      "es": "La consola, arrays, expresiones regulares, estructuras de datos y pruebas.",
+      "en": "The console, arrays, regular expressions, data structures and tests."
+    },
+    "articles": [
+      "agregar-javascript-a-htmlpscnc",
+      "como-usar-la-consola-de-desarrollador-de-javascriptdfijp",
+      "funciones-para-arrays-en-javascript-poco-codigo-y-sencillas-2022yospk",
+      "conociendo-regexp-en-java-scriptkxvsp",
+      "cual-es-la-diferencia-entre-localstorage-sessionstorage-e-indexeddbvtyne",
+      "colas-y-pilas-en-javascriptwylvf",
+      "decorator-con-es6-y-un-poquito-de-inyeccion-de-dependenciasdrzal",
+      "integrar-jest-en-un-proyecto-de-javascripthbsja"
+    ]
+  },
+  {
+    "id": "angular",
+    "icon": "angular",
+    "title": {
+      "es": "Angular en la práctica",
+      "en": "Angular in practice"
+    },
+    "description": {
+      "es": "Componentes, guards, pruebas y maquetación en proyectos de verdad.",
+      "en": "Components, guards, tests and layout in real projects."
+    },
+    "articles": [
+      "por-que-tus-componentes-en-angular-deberian-ser-atomicostzgvk",
+      "guards-en-angular-como-funcionancnouc",
+      "que-es-flexlayout-y-como-integrarlo-con-angularlffcd",
+      "integrar-flex-layout-con-angular-universalbhrvi",
+      "configurando-jest-en-angularqozdc",
+      "integrar-un-proyecto-angular-con-codecovwratv",
+      "swiper-la-mejor-libreria-para-crear-un-carousel-con-angularxusqz"
+    ]
+  },
+  {
+    "id": "python",
+    "icon": "python",
+    "title": {
+      "es": "Python y Django",
+      "en": "Python and Django"
+    },
+    "description": {
+      "es": "Entornos virtuales, pequeñas utilidades y una API con Django.",
+      "en": "Virtual environments, small tools and an API with Django."
+    },
+    "articles": [
+      "como-instalar-python-y-crear-entornos-virtualesjcyhj",
+      "generando-codigos-qr-con-pythontppjb",
+      "manejando-hojas-de-calculo-con-pythonartmw",
+      "enviar-correos-con-python-usando-gmailbmdmu",
+      "como-hacer-un-bot-de-telegram-desde-cero-con-pythonbevqh",
+      "creando-una-api-con-django-y-graphenemrjlr",
+      "3-formas-de-darle-estilos-a-tus-formularios-de-djangoqdsjk",
+      "usando-chartjs-en-djangovezib"
+    ]
+  },
+  {
+    "id": "algorithms",
+    "icon": "algorithms",
+    "title": {
+      "es": "Algoritmos para concursos",
+      "en": "Algorithms for contests"
+    },
+    "description": {
+      "es": "Ordenamiento, búsqueda binaria, primos y dónde practicar.",
+      "en": "Sorting, binary search, primes and where to practise."
+    },
+    "articles": [
+      "conociendo-el-ordenamiento-por-insercion-insertion-sortlqcgr",
+      "conociendo-el-ordenamiento-por-mezcla-merge-sorttykar",
+      "busqueda-binariaxepyh",
+      "test-de-primalidad-criba-de-eratostenespepug",
+      "series-matematicasaruwd",
+      "generando-permutaciones-en-pythonsqxqf",
+      "plataformas-para-practicar-tus-habilidades-algoritmicasaqoar"
+    ]
+  },
+  {
+    "id": "servers",
+    "icon": "server",
+    "title": {
+      "es": "Tu propio servidor",
+      "en": "Your own server"
+    },
+    "description": {
+      "es": "Hosting, SSH con doble factor, VPN, proxy inverso y correo.",
+      "en": "Hosting, SSH with two factors, VPN, reverse proxy and mail."
+    },
+    "articles": [
+      "como-configuro-por-primera-vez-mi-hostingsmmac",
+      "configurando-ssh-para-usar-autenticacion-de-doble-factor-a2f---two-factor-authenticationxbuio",
+      "que-es-un-proxy-inversozezkb",
+      "como-hostear-tu-propia-openvpn-en-tu-servercrqqk",
+      "accede-a-tus-servicios-locales-desde-internet-mediante-una-vpn-wireguarderegc",
+      "configuremos-un-servidor-de-correo-con-docker-mailutvqsa"
+    ]
+  },
+  {
+    "id": "rust",
+    "icon": "rust",
+    "title": {
+      "es": "Primeros pasos con Rust",
+      "en": "First steps with Rust"
+    },
+    "description": {
+      "es": "Instalación, punteros, un bot de verdad y despliegue con Docker.",
+      "en": "Installation, pointers, a real bot and deployment with Docker."
+    },
+    "articles": [
+      "instalar-rust-en-ubuntuzaasd",
+      "introducing-uniqueptr-a-powerful-smart-pointer-for-rust-developersqqfss",
+      "naturalquerylib-generador-de-consultas-sql-en-rustmjyqw",
+      "bot-de-telegram-para-monitorear-nuestros-servicios-y-aplicaciones-con-rusthwhxg",
+      "desplegar-proyecto-en-rust-con-dockerqvkji"
+    ]
+  },
+  {
+    "id": "ai",
+    "icon": "ai",
+    "title": {
+      "es": "Redes neuronales",
+      "en": "Neural networks"
+    },
+    "description": {
+      "es": "De la teoría a clasificar imágenes con tu propio código.",
+      "en": "From the theory to classifying images with your own code."
+    },
+    "articles": [
+      "un-acercamiento-a-las-redes-neuronalesefokc",
+      "programando-un-perceptron-multicapa-en-javaszxwy",
+      "clasificando-imagenes-con-pythonslohw"
+    ]
+  }
+]

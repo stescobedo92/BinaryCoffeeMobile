@@ -7,7 +7,9 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../api/binary_coffee_api.dart';
 import '../../models/podcast_episode.dart';
+import '../../state/podcast_controller.dart';
 import '../app_text.dart';
+import 'player_bar.dart';
 
 class PodcastHeader extends StatelessWidget {
   const PodcastHeader({super.key, required this.onOpenSpotify});
@@ -71,21 +73,20 @@ class PodcastEpisodeCard extends StatelessWidget {
   const PodcastEpisodeCard({
     super.key,
     required this.episode,
-    required this.selected,
-    required this.preparing,
-    required this.player,
-    required this.onPlayPause,
+    required this.onPlay,
+    this.resumeAt = Duration.zero,
   });
 
   final PodcastEpisode episode;
-  final bool selected;
-  final bool preparing;
-  final AudioPlayer player;
-  final VoidCallback onPlayPause;
+  final VoidCallback onPlay;
+
+  /// Where the listener stopped the last time.
+  final Duration resumeAt;
 
   @override
   Widget build(BuildContext context) {
     final text = context.text;
+    final theme = Theme.of(context);
     return Card(
       margin: const EdgeInsets.only(bottom: 8),
       child: Padding(
@@ -99,54 +100,44 @@ class PodcastEpisodeCard extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          episode.title,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.titleSmall
-                              ?.copyWith(fontWeight: FontWeight.w900),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      _PodcastPlayButton(
-                        player: player,
-                        selected: selected,
-                        preparing: preparing,
-                        size: 32,
-                        iconSize: 16,
-                        onPressed: onPlayPause,
-                      ),
-                    ],
+                  Text(
+                    episode.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w900,
+                    ),
                   ),
                   const SizedBox(height: 4),
                   Text(
                     [
                       DateFormat.yMMMd(text.locale).format(episode.publishedAt),
                       if (episode.duration != null)
-                        _formatDuration(episode.duration!),
+                        formatDuration(episode.duration!),
+                      if (resumeAt > Duration.zero)
+                        text.resumeAt(formatDuration(resumeAt)),
                     ].join(' · '),
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(
-                        context,
-                      ).textTheme.bodySmall?.color?.withValues(alpha: .7),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.textTheme.bodySmall?.color?.withValues(
+                        alpha: .7,
+                      ),
                     ),
                   ),
                   const SizedBox(height: 6),
                   Text(
                     episode.description,
-                    maxLines: selected ? 4 : 2,
+                    maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodySmall,
+                    style: theme.textTheme.bodySmall,
                   ),
-                  if (selected) ...[
-                    const SizedBox(height: 8),
-                    _PodcastProgress(player: player),
-                  ],
                 ],
               ),
+            ),
+            const SizedBox(width: 8),
+            IconButton.filled(
+              tooltip: text.play,
+              onPressed: onPlay,
+              icon: const Icon(Icons.play_arrow_rounded),
             ),
           ],
         ),
@@ -159,28 +150,25 @@ class PodcastPlayerBanner extends StatelessWidget {
   const PodcastPlayerBanner({
     super.key,
     required this.episode,
-    required this.player,
-    required this.preparing,
-    required this.onBack,
+    required this.podcast,
     required this.onPlayPause,
   });
 
   final PodcastEpisode episode;
-  final AudioPlayer player;
-  final bool preparing;
-  final VoidCallback onBack;
+  final PodcastController podcast;
   final VoidCallback onPlayPause;
 
   @override
   Widget build(BuildContext context) {
     final text = context.text;
+    final theme = Theme.of(context);
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.primary.withValues(alpha: .12),
+        color: theme.colorScheme.primary.withValues(alpha: .12),
         borderRadius: BorderRadius.circular(8),
         border: Border.all(
-          color: Theme.of(context).colorScheme.primary.withValues(alpha: .32),
+          color: theme.colorScheme.primary.withValues(alpha: .32),
         ),
       ),
       child: Column(
@@ -189,12 +177,6 @@ class PodcastPlayerBanner extends StatelessWidget {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              IconButton(
-                tooltip: text.backToPodcasts,
-                onPressed: onBack,
-                icon: const Icon(Icons.arrow_back_rounded),
-              ),
-              const SizedBox(width: 4),
               _PodcastArtwork(url: episode.imageUrl, size: 78),
               const SizedBox(width: 12),
               Expanded(
@@ -203,126 +185,81 @@ class PodcastPlayerBanner extends StatelessWidget {
                   children: [
                     Text(
                       text.nowPlaying,
-                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                        color: Theme.of(context).colorScheme.primary,
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        color: theme.colorScheme.primary,
                         fontWeight: FontWeight.w900,
                       ),
                     ),
                     const SizedBox(height: 3),
                     Text(
                       episode.title,
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      style: theme.textTheme.titleMedium?.copyWith(
                         fontWeight: FontWeight.w900,
                       ),
                     ),
                     const SizedBox(height: 5),
                     Text(
-                      [
-                        DateFormat.yMMMd(
-                          text.locale,
-                        ).format(episode.publishedAt),
-                        if (episode.duration != null)
-                          _formatDuration(episode.duration!),
-                      ].join(' · '),
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: Theme.of(
-                          context,
-                        ).textTheme.bodySmall?.color?.withValues(alpha: .72),
-                      ),
+                      DateFormat.yMMMd(text.locale).format(episode.publishedAt),
+                      style: theme.textTheme.bodySmall,
                     ),
                   ],
                 ),
               ),
-              const SizedBox(width: 8),
-              _PodcastPlayButton(
-                player: player,
-                selected: true,
-                preparing: preparing,
-                size: 48,
-                iconSize: 24,
-                onPressed: onPlayPause,
-              ),
             ],
           ),
           const SizedBox(height: 12),
+          _PodcastProgress(player: podcast.player),
+          _controls(context),
+          const SizedBox(height: 8),
           Text(
             _podcastMainDescription(episode.description),
-            style: Theme.of(context).textTheme.bodySmall,
+            style: theme.textTheme.bodySmall,
           ),
           const SizedBox(height: 12),
           const _PodcastSocialLinks(),
-          const SizedBox(height: 10),
-          _PodcastProgress(player: player),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [
-              TextButton.icon(
-                onPressed: onBack,
-                icon: const Icon(Icons.arrow_back_rounded),
-                label: Text(text.backToPodcasts),
-              ),
-            ],
-          ),
         ],
       ),
     );
   }
-}
 
-class _PodcastPlayButton extends StatelessWidget {
-  const _PodcastPlayButton({
-    required this.player,
-    required this.selected,
-    required this.preparing,
-    required this.onPressed,
-    this.size = 48,
-    this.iconSize = 24,
-  });
-
-  final AudioPlayer player;
-  final bool selected;
-  final bool preparing;
-  final VoidCallback onPressed;
-  final double size;
-  final double iconSize;
-
-  @override
-  Widget build(BuildContext context) {
+  Widget _controls(BuildContext context) {
     final text = context.text;
-    return StreamBuilder<PlayerState>(
-      stream: player.playerStateStream,
-      builder: (context, snapshot) {
-        final state = snapshot.data;
-        final buffering =
-            preparing ||
-            (selected &&
-                !(state?.playing ?? false) &&
-                (state?.processingState == ProcessingState.loading ||
-                    state?.processingState == ProcessingState.buffering));
-        final isPlaying = selected && (state?.playing ?? false);
-        return SizedBox.square(
-          dimension: size,
-          child: IconButton.filled(
-            tooltip: isPlaying ? text.pause : text.play,
-            iconSize: iconSize,
-            style: IconButton.styleFrom(
-              fixedSize: Size.square(size),
-              minimumSize: Size.square(size),
-              maximumSize: Size.square(size),
-              padding: EdgeInsets.zero,
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              visualDensity: VisualDensity.compact,
-            ),
-            onPressed: buffering ? null : onPressed,
-            icon: buffering
-                ? SizedBox.square(
-                    dimension: iconSize - 3,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : Icon(isPlaying ? Icons.pause : Icons.play_arrow_rounded),
-          ),
-        );
-      },
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        SpeedButton(
+          speed: podcast.speed,
+          options: PodcastController.speeds,
+          onChanged: podcast.setSpeed,
+        ),
+        IconButton(
+          tooltip: text.rewind15,
+          onPressed: () => podcast.seekBy(PodcastController.back),
+          icon: const Icon(Icons.fast_rewind_rounded),
+        ),
+        const SizedBox(width: 8),
+        IconButton.filled(
+          tooltip: podcast.playing ? text.pause : text.play,
+          onPressed: podcast.preparing ? null : onPlayPause,
+          icon: podcast.preparing
+              ? const SizedBox.square(
+                  dimension: 20,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : Icon(podcast.playing ? Icons.pause : Icons.play_arrow_rounded),
+        ),
+        const SizedBox(width: 8),
+        IconButton(
+          tooltip: text.forward30,
+          onPressed: () => podcast.seekBy(PodcastController.forward),
+          icon: const Icon(Icons.fast_forward_rounded),
+        ),
+        IconButton(
+          tooltip: text.close,
+          onPressed: podcast.close,
+          icon: const Icon(Icons.close_rounded),
+        ),
+      ],
     );
   }
 }
@@ -428,11 +365,9 @@ class _PodcastProgress extends StatelessWidget {
                 ),
                 Row(
                   children: [
-                    Text(_formatDuration(position)),
+                    Text(formatDuration(position)),
                     const Spacer(),
-                    Text(
-                      duration == null ? '--:--' : _formatDuration(duration),
-                    ),
+                    Text(duration == null ? '--:--' : formatDuration(duration)),
                   ],
                 ),
               ],
@@ -483,7 +418,7 @@ class _PodcastArtwork extends StatelessWidget {
   }
 }
 
-String _formatDuration(Duration duration) {
+String formatDuration(Duration duration) {
   final hours = duration.inHours;
   final minutes = duration.inMinutes.remainder(60).toString().padLeft(2, '0');
   final seconds = duration.inSeconds.remainder(60).toString().padLeft(2, '0');

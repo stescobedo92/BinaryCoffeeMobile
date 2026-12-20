@@ -35,8 +35,8 @@ void main() {
     await controller.toggleFavorite(controller.posts.first);
     await controller.markOpened(controller.posts.first);
 
-    expect(controller.favoritePosts.map((p) => p.id), ['1']);
-    expect(controller.readHistoryPosts.map((p) => p.id), ['1']);
+    expect(controller.favoritePosts.map((p) => p.id), ['2']);
+    expect(controller.readHistoryPosts.map((p) => p.id), ['2']);
   });
 
   test('a slow earlier search does not leak into the latest one', () async {

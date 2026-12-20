@@ -2,15 +2,34 @@ import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 
 import '../models/post.dart';
+import '../services/reminders.dart';
 import '../state/app_controller.dart';
 import 'app_text.dart';
-import 'github_auth_screen.dart';
+import 'drafts_screen.dart';
+import 'navigation.dart';
+import 'stats_screen.dart';
 import 'widgets/common.dart';
 
+Future<void> openProfile(BuildContext context, AppController controller) =>
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => ProfileSheet(controller: controller, screen: context),
+    );
+
 class ProfileSheet extends StatefulWidget {
-  const ProfileSheet({super.key, required this.controller});
+  const ProfileSheet({
+    super.key,
+    required this.controller,
+    required this.screen,
+  });
 
   final AppController controller;
+
+  /// The screen below. The sheet closes before opening another screen, so
+  /// its own context is no longer valid then.
+  final BuildContext screen;
 
   @override
   State<ProfileSheet> createState() => _ProfileSheetState();
@@ -19,149 +38,169 @@ class ProfileSheet extends StatefulWidget {
 class _ProfileSheetState extends State<ProfileSheet> {
   bool _busy = false;
 
+  AppController get controller => widget.controller;
+
+  void _leaveTo(void Function(BuildContext screen) open) {
+    Navigator.pop(context);
+    if (widget.screen.mounted) open(widget.screen);
+  }
+
+  void _push(Widget page) => _leaveTo(
+    (screen) => Navigator.of(
+      screen,
+    ).push(MaterialPageRoute<void>(builder: (_) => page)),
+  );
+
+  Future<void> _subscribe() async {
+    setState(() => _busy = true);
+    final done = await guard(context, controller.subscribe);
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (done) showSnack(context, context.text.done);
+  }
+
+  Future<void> _setReminder(int? hour) async {
+    final messenger = ScaffoldMessenger.of(widget.screen);
+    final denied = context.text.reminderDenied;
+    final allowed = await controller.setReminderHour(hour);
+    if (!allowed) messenger.showSnackBar(SnackBar(content: Text(denied)));
+  }
+
+  Future<void> _pickHour(int current) async {
+    final time = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay(hour: current, minute: 0),
+    );
+    if (time != null) await _setReminder(time.hour);
+  }
+
   @override
-  Widget build(BuildContext context) {
-    final session = widget.controller.session;
-    final text = context.text;
-    return Padding(
-      padding: EdgeInsets.only(
-        left: 16,
-        right: 16,
-        top: 16,
-        bottom: MediaQuery.viewInsetsOf(context).bottom + 16,
+  Widget build(BuildContext context) => Padding(
+    padding: EdgeInsets.only(
+      left: 16,
+      right: 16,
+      top: 16,
+      bottom: MediaQuery.viewInsetsOf(context).bottom + 16,
+    ),
+    child: ListenableBuilder(
+      listenable: controller,
+      builder: (context, _) => ListView(
+        shrinkWrap: true,
+        children: controller.session == null
+            ? [
+                ..._signIn(context),
+                if (ReminderService.supported) _reminder(context),
+              ]
+            : _account(context),
       ),
-      child: AnimatedBuilder(
-        animation: widget.controller,
-        builder: (context, _) => ListView(
-          shrinkWrap: true,
-          children: [
-            if (session != null) ...[
-              ListTile(
-                leading: CircleAvatar(
-                  backgroundImage: NetworkImage(
-                    session.avatarUrl ??
-                        'https://github.com/${session.username}.png?size=96',
-                  ),
-                ),
-                title: Text(session.username),
-                subtitle: Text(
-                  [
-                    if (session.email != null) session.email!,
-                    if (session.roleName != null) session.roleName!,
-                    if (session.confirmed == true) text.confirmed,
-                  ].join(' · '),
-                ),
-              ),
-              SwitchListTile(
-                value: widget.controller.notificationsEnabled,
-                onChanged: widget.controller.setNotifications,
-                title: Text(text.localNotifications),
-                secondary: const Icon(Icons.notifications_outlined),
-              ),
-              ListTile(
-                leading: const Icon(Icons.article_outlined),
-                title: Text(text.myPosts),
-                onTap: () => _openMyPosts(context),
-              ),
-              ListTile(
-                leading: const Icon(Icons.query_stats_outlined),
-                title: Text(text.stats),
-                onTap: () => _openStats(context),
-              ),
-              ListTile(
-                leading: const Icon(Icons.mail_outline),
-                title: Text(text.subscribe),
-                onTap: () => _run(() => widget.controller.subscribe()),
-              ),
-              ListTile(
-                leading: const Icon(Icons.logout),
-                title: Text(text.logout),
-                onTap: () => widget.controller.logout(),
-              ),
-            ] else ...[
-              Text(text.signIn, style: Theme.of(context).textTheme.titleLarge),
-              const SizedBox(height: 6),
-              Text(
-                text.signInCopy,
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  color: Theme.of(context).hintColor,
-                ),
-              ),
-              const SizedBox(height: 18),
-              FilledButton.icon(
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size.fromHeight(54),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                ),
-                onPressed: _busy
-                    ? null
-                    : () async {
-                        setState(() => _busy = true);
-                        try {
-                          if (!mounted) return;
-                          await Navigator.of(context).push(
-                            MaterialPageRoute(
-                              fullscreenDialog: true,
-                              builder: (_) => GitHubAuthScreen(
-                                controller: widget.controller,
-                              ),
-                            ),
-                          );
-                        } finally {
-                          if (mounted) setState(() => _busy = false);
-                        }
-                      },
-                icon: const FaIcon(FontAwesomeIcons.github),
-                label: Text(text.continueGithub),
-              ),
-            ],
-          ],
+    ),
+  );
+
+  List<Widget> _account(BuildContext context) {
+    final text = context.text;
+    final session = controller.session!;
+    return [
+      ListTile(
+        leading: UserAvatar(url: session.avatarUrl, radius: 20),
+        title: Text(session.username),
+        subtitle: Text(
+          [
+            ?session.email,
+            ?session.roleName,
+            if (session.confirmed == true) text.confirmed,
+          ].join(' · '),
         ),
       ),
-    );
-  }
-
-  Future<void> _run(Future<void> Function() action) async {
-    setState(() => _busy = true);
-    try {
-      await action();
-      if (mounted) showSnack(context, context.text.done);
-    } catch (e) {
-      if (mounted) showSnack(context, e.toString());
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  void _openMyPosts(BuildContext context) {
-    Navigator.pop(context);
-    widget.controller.filterByAuthor(
-      Author(
-        id: widget.controller.session!.id,
-        username: widget.controller.session!.username,
+      if (ReminderService.supported) _reminder(context),
+      ListTile(
+        leading: const Icon(Icons.edit_note_outlined),
+        title: Text(text.myDrafts),
+        onTap: () => _push(DraftsScreen(controller: controller)),
       ),
-    );
-  }
-
-  void _openStats(BuildContext context) {
-    final posts = widget.controller.posts
-        .where((post) => post.author.id == widget.controller.session?.id)
-        .toList();
-    showDialog<void>(
-      context: context,
-      builder: (_) => AlertDialog(
-        title: Text(context.text.stats),
-        content: Text(
-          context.text.loadedStats(
-            posts.length,
-            posts.fold<int>(0, (s, p) => s + p.views),
-            posts.fold<int>(0, (s, p) => s + p.likes),
-            posts.fold<int>(0, (s, p) => s + p.comments),
+      ListTile(
+        leading: const Icon(Icons.article_outlined),
+        title: Text(text.myPosts),
+        onTap: () => _leaveTo(
+          (screen) => openAuthor(
+            screen,
+            controller,
+            Author(
+              id: session.id,
+              username: session.username,
+              avatarUrl: session.avatarUrl,
+            ),
           ),
         ),
       ),
+      ListTile(
+        leading: const Icon(Icons.query_stats_outlined),
+        title: Text(text.stats),
+        onTap: () => _push(StatsScreen(controller: controller)),
+      ),
+      ListTile(
+        leading: const Icon(Icons.mail_outline),
+        title: Text(text.subscribe),
+        enabled: !_busy,
+        onTap: _subscribe,
+      ),
+      ListTile(
+        leading: const Icon(Icons.logout),
+        title: Text(text.logout),
+        onTap: controller.logout,
+      ),
+    ];
+  }
+
+  Widget _reminder(BuildContext context) {
+    final text = context.text;
+    final hour = controller.reminderHour;
+    return SwitchListTile(
+      value: hour != null,
+      onChanged: (on) => _setReminder(on ? 9 : null),
+      secondary: const Icon(Icons.notifications_outlined),
+      title: Text(text.dailyReminder),
+      subtitle: hour == null
+          ? Text(text.reminderOff)
+          : Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                style: TextButton.styleFrom(padding: EdgeInsets.zero),
+                onPressed: () => _pickHour(hour),
+                child: Text(
+                  text.reminderAt(
+                    TimeOfDay(hour: hour, minute: 0).format(context),
+                  ),
+                ),
+              ),
+            ),
     );
+  }
+
+  List<Widget> _signIn(BuildContext context) {
+    final text = context.text;
+    final theme = Theme.of(context);
+    return [
+      Text(text.signIn, style: theme.textTheme.titleLarge),
+      const SizedBox(height: 6),
+      Text(
+        text.signInCopy,
+        style: theme.textTheme.bodyMedium?.copyWith(color: theme.hintColor),
+      ),
+      const SizedBox(height: 18),
+      FilledButton.icon(
+        style: FilledButton.styleFrom(
+          minimumSize: const Size.fromHeight(54),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
+        ),
+        onPressed: () => _leaveTo(
+          (screen) => guard(screen, () => signIn(screen, controller)),
+        ),
+        icon: const FaIcon(FontAwesomeIcons.github),
+        label: Text(text.continueGithub),
+      ),
+      const SizedBox(height: 12),
+    ];
   }
 }

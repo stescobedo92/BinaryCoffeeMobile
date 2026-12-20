@@ -1,12 +1,12 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
-import 'package:url_launcher/url_launcher.dart';
 
-import '../../api/binary_coffee_api.dart';
 import '../../models/post.dart';
 import '../../state/app_controller.dart';
+import '../../state/reading_progress.dart';
 import '../app_text.dart';
+import '../navigation.dart';
 import 'common.dart';
 
 class FeedHeader extends StatelessWidget {
@@ -64,7 +64,9 @@ class FeedHeader extends StatelessWidget {
                     tooltip: text.filters,
                     onPressed: onFilters,
                     icon: Badge(
-                      isLabelVisible: controller.selectedTag.isNotEmpty,
+                      isLabelVisible:
+                          controller.selectedTag.isNotEmpty ||
+                          controller.selectedTags.isNotEmpty,
                       smallSize: 8,
                       child: const Icon(Icons.tune_rounded),
                     ),
@@ -196,11 +198,19 @@ class HighlightRail extends StatelessWidget {
     required this.title,
     required this.posts,
     required this.onOpen,
+    this.caption,
+    this.progress,
   });
 
   final String title;
   final List<Post> posts;
   final ValueChanged<Post> onOpen;
+
+  /// Text above each title, its position by default.
+  final String Function(Post post)? caption;
+
+  /// Shows how much was read instead of the metrics.
+  final double Function(Post post)? progress;
 
   @override
   Widget build(BuildContext context) {
@@ -245,7 +255,7 @@ class HighlightRail extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          '#${index + 1}',
+                          caption?.call(post) ?? '#${index + 1}',
                           style: TextStyle(
                             color: Theme.of(context).colorScheme.primary,
                             fontWeight: FontWeight.w900,
@@ -260,19 +270,26 @@ class HighlightRail extends StatelessWidget {
                               ?.copyWith(fontWeight: FontWeight.w700),
                         ),
                         const Spacer(),
-                        Row(
-                          children: [
-                            Metric(
-                              icon: Icons.visibility_outlined,
-                              label: '${post.views}',
-                            ),
-                            const SizedBox(width: 10),
-                            Metric(
-                              icon: Icons.chat_bubble_outline,
-                              label: '${post.comments}',
-                            ),
-                          ],
-                        ),
+                        if (progress != null)
+                          LinearProgressIndicator(
+                            value: progress!(post),
+                            minHeight: 4,
+                            borderRadius: BorderRadius.circular(2),
+                          )
+                        else
+                          Row(
+                            children: [
+                              Metric(
+                                icon: Icons.visibility_outlined,
+                                label: '${post.views}',
+                              ),
+                              const SizedBox(width: 10),
+                              Metric(
+                                icon: Icons.chat_bubble_outline,
+                                label: '${post.comments}',
+                              ),
+                            ],
+                          ),
                       ],
                     ),
                   ),
@@ -287,181 +304,195 @@ class HighlightRail extends StatelessWidget {
   }
 }
 
+/// Card of an article, the same in every list of the app.
 class PostCard extends StatelessWidget {
   const PostCard({
     super.key,
+    required this.controller,
     required this.post,
-    required this.index,
-    required this.signedIn,
-    required this.favorite,
-    required this.liked,
-    required this.onAuthor,
-    required this.onLike,
-    required this.onFavorite,
-    required this.onShare,
-    required this.onOpen,
+    this.index,
+    this.onAuthor,
   });
 
+  final AppController controller;
   final Post post;
-  final int index;
-  final bool signedIn;
-  final bool favorite;
-  final bool liked;
-  final ValueChanged<Author> onAuthor;
-  final VoidCallback onLike;
-  final VoidCallback onFavorite;
-  final VoidCallback onShare;
-  final VoidCallback onOpen;
+  final int? index;
+
+  /// By default opens the author; pass a function to replace it.
+  final ValueChanged<Author>? onAuthor;
 
   @override
   Widget build(BuildContext context) {
     final text = context.text;
+    final theme = Theme.of(context);
+    final signedIn = controller.session != null;
+    final favorite = controller.favoritePostIds.contains(post.id);
+    final liked = controller.likedPostIds.contains(post.id);
+    final read = controller.progress.isRead(post.id);
+    final progress = controller.progress.of(post.id);
+    final snippet = controller.snippets[post.id];
     return Card(
       margin: const EdgeInsets.only(bottom: 8),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: onOpen,
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        onTap: () => openArticle(context, controller, post),
+        child: Column(
           children: [
-            Container(
-              width: 34,
-              constraints: const BoxConstraints(minHeight: 120),
-              color: Theme.of(
-                context,
-              ).colorScheme.primary.withValues(alpha: 0.10),
-              alignment: Alignment.topCenter,
-              padding: const EdgeInsets.only(top: 12),
-              child: Text(
-                '$index',
-                style: TextStyle(
-                  color: Theme.of(context).colorScheme.primary,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.all(8),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (post.bannerUrl != null)
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(4),
-                        child: CachedNetworkImage(
-                          imageUrl: post.bannerUrl!,
-                          height: 82,
-                          width: double.infinity,
-                          fit: BoxFit.cover,
-                          placeholder: (_, _) => FallbackBanner(),
-                          errorWidget: (_, _, _) => FallbackBanner(),
-                        ),
-                      ),
-                    if (post.bannerUrl != null) const SizedBox(height: 8),
-                    Text(
-                      post.title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                        color: Theme.of(context).colorScheme.primary,
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (index != null)
+                  Container(
+                    width: 34,
+                    constraints: const BoxConstraints(minHeight: 120),
+                    color: theme.colorScheme.primary.withValues(alpha: 0.10),
+                    alignment: Alignment.topCenter,
+                    padding: const EdgeInsets.only(top: 12),
+                    child: Text(
+                      '$index',
+                      style: TextStyle(
+                        color: theme.colorScheme.primary,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
-                    const SizedBox(height: 5),
-                    Row(
+                  ),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.all(8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        CircleAvatar(
-                          radius: 9,
-                          backgroundImage: NetworkImage(
-                            post.author.avatarUrl ??
-                                'https://github.com/${post.author.username}.png?size=64',
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        InkWell(
-                          onTap: () => onAuthor(post.author),
-                          child: Text(
-                            post.author.username,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.bodySmall
-                                ?.copyWith(fontWeight: FontWeight.w600),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            DateFormat.yMMMd(
-                              text.locale,
-                            ).format(post.publishedAt),
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      excerpt(post.body),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                    const SizedBox(height: 6),
-                    Row(
-                      children: [
-                        Metric(
-                          icon: Icons.visibility_outlined,
-                          label: '${post.views}',
-                        ),
-                        const SizedBox(width: 12),
-                        InkWell(
-                          onTap: signedIn ? onLike : null,
-                          child: Metric(
-                            icon: liked
-                                ? Icons.favorite
-                                : Icons.favorite_border,
-                            label: '${post.likes}',
-                            faded: !signedIn,
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Metric(
-                          icon: Icons.chat_bubble_outline,
-                          label: '${post.comments}',
-                        ),
-                        const Spacer(),
-                        IconButton(
-                          tooltip: favorite ? text.removeSaved : text.save,
-                          visualDensity: VisualDensity.compact,
-                          icon: Icon(
-                            favorite ? Icons.bookmark : Icons.bookmark_border,
-                            size: 18,
-                          ),
-                          onPressed: onFavorite,
-                        ),
-                        IconButton(
-                          tooltip: text.share,
-                          visualDensity: VisualDensity.compact,
-                          icon: const Icon(Icons.ios_share_outlined, size: 18),
-                          onPressed: onShare,
-                        ),
-                        IconButton.filledTonal(
-                          tooltip: text.openSite,
-                          visualDensity: VisualDensity.compact,
-                          icon: const Icon(Icons.open_in_new, size: 16),
-                          onPressed: () => launchUrl(
-                            Uri.parse(
-                              '${BinaryCoffeeApi.siteUrl}/post/${post.name}',
+                        if (post.bannerUrl != null) ...[
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(4),
+                            child: CachedNetworkImage(
+                              imageUrl: post.bannerUrl!,
+                              height: 82,
+                              width: double.infinity,
+                              fit: BoxFit.cover,
+                              placeholder: (_, _) => const FallbackBanner(),
+                              errorWidget: (_, _, _) => const FallbackBanner(),
                             ),
                           ),
+                          const SizedBox(height: 8),
+                        ],
+                        Text(
+                          post.title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            color: theme.colorScheme.primary,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 5),
+                        Row(
+                          children: [
+                            UserAvatar(url: post.author.avatarUrl, radius: 9),
+                            const SizedBox(width: 6),
+                            Flexible(
+                              child: InkWell(
+                                onTap: () => onAuthor != null
+                                    ? onAuthor!(post.author)
+                                    : openAuthor(
+                                        context,
+                                        controller,
+                                        post.author,
+                                      ),
+                                child: Text(
+                                  post.author.username,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              '${DateFormat.yMMMd(text.locale).format(post.publishedAt)}'
+                              ' · ${post.readingMinutes} min',
+                              style: theme.textTheme.bodySmall,
+                            ),
+                            if (read) ...[
+                              const SizedBox(width: 6),
+                              Tooltip(
+                                message: text.read,
+                                child: Icon(
+                                  Icons.check_circle,
+                                  size: 14,
+                                  color: theme.colorScheme.primary,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          snippet ?? excerpt(post.body),
+                          maxLines: snippet == null ? 2 : 4,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall,
+                        ),
+                        const SizedBox(height: 6),
+                        Row(
+                          children: [
+                            Metric(
+                              icon: Icons.visibility_outlined,
+                              label: '${post.views}',
+                            ),
+                            const SizedBox(width: 12),
+                            InkWell(
+                              onTap: signedIn
+                                  ? () => guard(
+                                      context,
+                                      () => controller.like(post),
+                                    )
+                                  : null,
+                              child: Metric(
+                                icon: liked
+                                    ? Icons.favorite
+                                    : Icons.favorite_border,
+                                label: '${post.likes}',
+                                faded: !signedIn,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Metric(
+                              icon: Icons.chat_bubble_outline,
+                              label: '${post.comments}',
+                            ),
+                            const Spacer(),
+                            IconButton(
+                              tooltip: favorite ? text.removeSaved : text.save,
+                              visualDensity: VisualDensity.compact,
+                              icon: Icon(
+                                favorite
+                                    ? Icons.bookmark
+                                    : Icons.bookmark_border,
+                                size: 18,
+                              ),
+                              onPressed: () => controller.toggleFavorite(post),
+                            ),
+                            IconButton(
+                              tooltip: text.share,
+                              visualDensity: VisualDensity.compact,
+                              icon: const Icon(
+                                Icons.ios_share_outlined,
+                                size: 18,
+                              ),
+                              onPressed: () => sharePost(post),
+                            ),
+                          ],
                         ),
                       ],
                     ),
-                  ],
+                  ),
                 ),
-              ),
+              ],
             ),
+            if (!read && progress >= ReadingProgress.started)
+              LinearProgressIndicator(value: progress, minHeight: 2),
           ],
         ),
       ),
@@ -471,6 +502,7 @@ class PostCard extends StatelessWidget {
 
 String excerpt(String markdown) {
   final clean = markdown
+      .replaceAll(RegExp(r'<[^>]+>|\]\([^)]*\)'), '')
       .replaceAll(RegExp(r'[#*_`>\[\]()!]'), '')
       .replaceAll(RegExp(r'\s+'), ' ')
       .trim();

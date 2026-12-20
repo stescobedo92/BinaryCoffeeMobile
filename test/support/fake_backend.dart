@@ -54,17 +54,18 @@ class FakeBackend {
   Map<String, dynamic> _posts(Map<String, dynamic> variables) {
     final filters = (variables['filters'] as Map<String, dynamic>?) ?? const {};
     final name = variables['name'] as String?;
-    final title = (filters['title'] as Map<String, dynamic>?)?['containsi'];
+    final either = (filters['or'] as List<dynamic>?)?.cast<Map>();
+    final word = either?.first['title']['containsi'] as String?;
     final authorId =
         ((filters['author'] as Map<String, dynamic>?)?['id']
             as Map<String, dynamic>?)?['eq'];
     final matching = posts.where((post) {
       final attributes = post['attributes'] as Map<String, dynamic>;
       if (name != null && attributes['name'] != name) return false;
-      if (title != null &&
-          !(attributes['title'] as String).toLowerCase().contains(
-            (title as String).toLowerCase(),
-          )) {
+      if (word != null &&
+          !'${attributes['title']} ${attributes['body']}'
+              .toLowerCase()
+              .contains(word.toLowerCase())) {
         return false;
       }
       if (authorId != null &&
@@ -73,6 +74,13 @@ class FakeBackend {
       }
       return true;
     }).toList();
+    if (variables['sort'] case ['publishedAt:desc', ...]) {
+      matching.sort(
+        (a, b) => (b['attributes']['publishedAt'] as String).compareTo(
+          a['attributes']['publishedAt'] as String,
+        ),
+      );
+    }
     final start = (variables['start'] as int?) ?? 0;
     final limit = (variables['limit'] as int?) ?? 100;
     return {

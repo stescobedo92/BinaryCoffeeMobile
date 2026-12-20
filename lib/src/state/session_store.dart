@@ -105,15 +105,29 @@ class SessionStore {
   Future<void> saveDarkMode(bool value) async =>
       (await SharedPreferences.getInstance()).setBool('darkMode', value);
 
-  Future<bool> loadNotifications() async =>
-      (await SharedPreferences.getInstance()).getBool('notificationsEnabled') ??
-      true;
+  /// Hour of the daily reminder, or null when it is off.
+  Future<int?> loadReminderHour() async =>
+      (await SharedPreferences.getInstance()).getInt('reminderHour');
 
-  Future<void> saveNotifications(bool value) async =>
-      (await SharedPreferences.getInstance()).setBool(
-        'notificationsEnabled',
-        value,
-      );
+  Future<void> saveReminderHour(int? hour) async {
+    final prefs = await SharedPreferences.getInstance();
+    hour == null
+        ? await prefs.remove('reminderHour')
+        : await prefs.setInt('reminderHour', hour);
+  }
+
+  /// Signing in may leave the app, or reload the page on the web.
+  Future<void> saveLoginStart(DateTime? at) async {
+    final prefs = await SharedPreferences.getInstance();
+    at == null
+        ? await prefs.remove('loginStartedAt')
+        : await prefs.setInt('loginStartedAt', at.millisecondsSinceEpoch);
+  }
+
+  Future<DateTime?> loadLoginStart() async {
+    final at = (await SharedPreferences.getInstance()).getInt('loginStartedAt');
+    return at == null ? null : DateTime.fromMillisecondsSinceEpoch(at);
+  }
 
   Future<String> loadLanguageCode() async =>
       (await SharedPreferences.getInstance()).getString('languageCode') ?? 'en';

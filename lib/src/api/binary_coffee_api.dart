@@ -1,17 +1,22 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
+import 'package:http_parser/http_parser.dart';
 import 'package:intl/intl.dart';
 import 'package:xml/xml.dart';
 
+import '../models/draft.dart';
 import '../models/podcast_episode.dart';
 import '../models/post.dart';
+import '../models/recent_comment.dart';
 import '../models/user_session.dart';
 
 class BinaryCoffeeApi {
   BinaryCoffeeApi({http.Client? client}) : _client = client ?? http.Client();
 
-  static const graphqlUrl = 'https://api.binarycoffee.dev/graphql';
+  static const apiUrl = 'https://api.binarycoffee.dev';
+  static const graphqlUrl = '$apiUrl/graphql';
   static const siteUrl = 'https://binarycoffee.dev';
   static const dashboardUrl = 'https://binarycoffee.dev/dashboard';
   static const githubClientId = 'c37fad75ee13b3261065';
@@ -36,7 +41,15 @@ class BinaryCoffeeApi {
   }) async {
     final filters = <String, dynamic>{
       'enable': {'eq': true},
-      if (search.trim().isNotEmpty) 'title': {'containsi': search.trim()},
+      if (search.trim().isNotEmpty)
+        'or': [
+          {
+            'title': {'containsi': search.trim()},
+          },
+          {
+            'body': {'containsi': search.trim()},
+          },
+        ],
       if (tag.isNotEmpty || tags.isNotEmpty)
         'tags': {
           'name': tags.isEmpty ? {'eq': tag} : {'in': tags},
@@ -81,8 +94,19 @@ class BinaryCoffeeApi {
     return getPosts(limit: limit, sort: ['$metric:desc', 'publishedAt:desc']);
   }
 
-  Future<List<Post>> getAuthorPosts(String authorId, {int limit = 20}) async {
-    return getPosts(limit: limit, authorId: authorId);
+  /// Every article of the author, newest first.
+  Future<List<Post>> getAuthorPosts(String authorId) async {
+    const pageSize = 50;
+    final posts = <Post>[];
+    while (true) {
+      final page = await getPosts(
+        limit: pageSize,
+        start: posts.length,
+        authorId: authorId,
+      );
+      posts.addAll(page);
+      if (page.length < pageSize) return posts;
+    }
   }
 
   Future<UserSession> getMe(String jwt) async {
@@ -140,14 +164,119 @@ class BinaryCoffeeApi {
     );
   }
 
-  Future<void> createDraft(String title, String body, String jwt) async {
-    await _graphql(
-      r'mutation($data: PostInput!) { createPost(data: $data) { data { id } } }',
-      {
-        'data': {'title': title, 'body': body, 'enable': false},
-      },
-      jwt,
+  /// Saves a disabled article, only visible for its author. Returns its id.
+  Future<String> saveDraft(
+    String jwt, {
+    String? id,
+    required String title,
+    required String body,
+    required List<String> tagIds,
+    String? bannerId,
+  }) async {
+    final input = {
+      'title': title,
+      'body': body,
+      'enable': false,
+      'tags': tagIds,
+      'banner': bannerId,
+    };
+    final data = id == null
+        ? await _graphql(
+            r'mutation($data: PostInput!) { createPost(data: $data) { data { id } } }',
+            {'data': input},
+            jwt,
+          )
+        : await _graphql(
+            r'mutation($id: ID!, $data: PostInput!) { updatePost(id: $id, data: $data) { data { id } } }',
+            {'id': id, 'data': input},
+            jwt,
+          );
+    final saved = data[id == null ? 'createPost' : 'updatePost'];
+    return saved['data']['id'].toString();
+  }
+
+  Future<List<Draft>> getDrafts(String userId, String jwt) async {
+    final data = await _graphql(_draftsQuery, {'author': userId}, jwt);
+    return [
+      for (final item in (data['posts']?['data'] as List<dynamic>?) ?? const [])
+        _draftFrom(item as Map<String, dynamic>),
+    ];
+  }
+
+  Draft _draftFrom(Map<String, dynamic> json) {
+    final attributes = json['attributes'] as Map<String, dynamic>;
+    final banner = attributes['banner'] as Map<String, dynamic>?;
+    return Draft(
+      localId: 'r${json['id']}',
+      remoteId: json['id'].toString(),
+      title: attributes['title'] as String? ?? '',
+      body: attributes['body'] as String? ?? '',
+      tagIds: [
+        for (final tag
+            in (attributes['tags']?['data'] as List<dynamic>?) ?? const [])
+          tag['id'].toString(),
+      ],
+      bannerId: banner?['data']?['id']?.toString(),
+      bannerUrl: MediaAsset.fromJson(banner).best,
+      synced: true,
+      updatedAt:
+          DateTime.tryParse(attributes['updatedAt'] as String? ?? '') ??
+          DateTime.now(),
     );
+  }
+
+  Future<({String id, String url})> uploadImage(
+    Uint8List bytes,
+    String fileName,
+    String jwt,
+  ) async {
+    final extension = fileName.split('.').last.toLowerCase();
+    final request =
+        http.MultipartRequest('POST', Uri.parse('$apiUrl/api/upload'))
+          ..headers['Authorization'] = 'Bearer $jwt'
+          ..files.add(
+            http.MultipartFile.fromBytes(
+              'files',
+              bytes,
+              filename: fileName,
+              contentType: MediaType('image', switch (extension) {
+                'png' || 'gif' || 'webp' => extension,
+                _ => 'jpeg',
+              }),
+            ),
+          );
+    final response = await http.Response.fromStream(
+      await _client.send(request),
+    );
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw BinaryCoffeeApiException(
+        'HTTP ${response.statusCode}',
+        unauthorized: response.statusCode == 401,
+      );
+    }
+    final file = (jsonDecode(response.body) as List<dynamic>).first;
+    final url = file['url'] as String;
+    return (
+      id: file['id'].toString(),
+      url: url.startsWith('http') ? url : '$apiUrl$url',
+    );
+  }
+
+  Future<List<RecentComment>> getRecentComments({int limit = 15}) async {
+    final data = await _graphql(_recentCommentsQuery, {'limit': limit});
+    return [
+      for (final item in (data['recentComments'] as List<dynamic>?) ?? const [])
+        if (item['post']?['data'] case final Map<String, dynamic> post)
+          RecentComment(
+            comment: Comment.fromJson({
+              'id': '${item['createdAt']}',
+              'attributes': item,
+            }),
+            postId: post['id'].toString(),
+            postName: post['attributes']['name'] as String? ?? '',
+            postTitle: post['attributes']['title'] as String? ?? '',
+          ),
+    ];
   }
 
   Future<void> subscribe(String email, String jwt) async {
@@ -163,7 +292,9 @@ class BinaryCoffeeApi {
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw BinaryCoffeeApiException('HTTP ${response.statusCode}');
     }
-    final document = XmlDocument.parse(response.body);
+    final document = XmlDocument.parse(
+      utf8.decode(response.bodyBytes, allowMalformed: true),
+    );
     final channelImage =
         document
             .findAllElements('image')
@@ -208,10 +339,11 @@ class BinaryCoffeeApi {
         .toList();
   }
 
-  Uri githubAuthorizeUri() {
+  /// [callback] is the address that receives the session token.
+  Uri githubAuthorizeUri({String callback = appAuthCallback}) {
     final redirect = Uri.parse(
       '$dashboardUrl/provider/github',
-    ).replace(queryParameters: {'tokenOn': 'true', 'redir': appAuthCallback});
+    ).replace(queryParameters: {'tokenOn': 'true', 'redir': callback});
     return Uri.https('github.com', '/login/oauth/authorize', {
       'client_id': githubClientId,
       'scope': 'read:user read:email read:follow',
@@ -352,6 +484,39 @@ query($user: ID!, $limit: Int, $start: Int) {
     filters: { type: { eq: "like" }, user: { id: { eq: $user } } }
   ) {
     data { attributes { post { data { id } } } }
+  }
+}
+''';
+
+const _draftsQuery = r'''
+query($author: ID!) {
+  posts(
+    publicationState: PREVIEW
+    pagination: { limit: 50 }
+    sort: ["updatedAt:desc"]
+    filters: {
+      author: { id: { eq: $author } }
+      or: [{ enable: { eq: false } }, { enable: { null: true } }]
+    }
+  ) {
+    data {
+      id
+      attributes {
+        title body updatedAt
+        banner { data { id attributes { url formats } } }
+        tags { data { id attributes { name } } }
+      }
+    }
+  }
+}
+''';
+
+const _recentCommentsQuery = r'''
+query($limit: Int) {
+  recentComments(limit: $limit) {
+    body createdAt
+    user { data { id attributes { username avatarUrl avatar { data { attributes { url formats } } } } } }
+    post { data { id attributes { title name } } }
   }
 }
 ''';

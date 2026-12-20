@@ -32,6 +32,7 @@ ThemeData buildAppTheme(ColorScheme scheme, {bool dark = false}) {
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(3)),
       side: BorderSide.none,
       labelStyle: TextStyle(
+        fontFamily: 'FiraCode',
         color: dark ? AppColors.primaryDark : AppColors.primary,
       ),
     ),

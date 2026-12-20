@@ -1,5 +1,7 @@
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 
+import '../../api/binary_coffee_api.dart';
 import '../../state/app_controller.dart';
 import '../app_text.dart';
 
@@ -167,4 +169,76 @@ class EmptyLibrary extends StatelessWidget {
 
 void showSnack(BuildContext context, String message) {
   ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+}
+
+/// Title of a section inside a screen.
+class SectionTitle extends StatelessWidget {
+  const SectionTitle(this.title, {super.key, this.trailing});
+  final String title;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: 16, bottom: 8),
+    child: Row(
+      children: [
+        Expanded(
+          child: Text(
+            title,
+            style: Theme.of(
+              context,
+            ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+          ),
+        ),
+        ?trailing,
+      ],
+    ),
+  );
+}
+
+/// Picture of a user, with a local one while offline.
+class UserAvatar extends StatelessWidget {
+  const UserAvatar({super.key, required this.url, this.radius = 18});
+  final String? url;
+  final double radius;
+
+  @override
+  Widget build(BuildContext context) {
+    final size = radius * 2;
+    final fallback = Image.asset(
+      'assets/images/noavatar.png',
+      width: size,
+      height: size,
+      fit: BoxFit.cover,
+    );
+    return ClipOval(
+      child: url == null
+          ? fallback
+          : CachedNetworkImage(
+              imageUrl: url!,
+              width: size,
+              height: size,
+              fit: BoxFit.cover,
+              placeholder: (_, _) => fallback,
+              errorWidget: (_, _, _) => fallback,
+            ),
+    );
+  }
+}
+
+/// Runs an action and tells the user when it fails.
+Future<bool> guard(BuildContext context, Future<void> Function() action) async {
+  try {
+    await action();
+    return true;
+  } catch (error) {
+    if (context.mounted) {
+      final expired = error is BinaryCoffeeApiException && error.unauthorized;
+      showSnack(
+        context,
+        expired ? context.text.sessionExpired : error.toString(),
+      );
+    }
+    return false;
+  }
 }

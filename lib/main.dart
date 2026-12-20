@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:intl/date_symbol_data_local.dart';
 
+import 'src/services/audio_setup.dart';
 import 'src/state/app_controller.dart';
 import 'src/ui/app_text.dart';
 import 'src/ui/home_screen.dart';
@@ -11,6 +12,7 @@ import 'src/ui/theme.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await initializeDateFormatting('es');
+  await setUpAudio();
   runApp(BinaryCoffeeApp(controller: AppController()..init()));
 }
 

@@ -44,15 +44,19 @@ class _GitHubAuthScreenState extends State<GitHubAuthScreen> {
   }
 
   WebViewWidget _buildWebView() {
-    var params = PlatformWebViewWidgetCreationParams(
-      controller: _webViewController.platform,
+    if (WebViewPlatform.instance is! AndroidWebViewPlatform) {
+      return WebViewWidget(controller: _webViewController);
+    }
+    // The text fields of the page need hybrid composition on Android.
+    return WebViewWidget.fromPlatformCreationParams(
+      params:
+          AndroidWebViewWidgetCreationParams.fromPlatformWebViewWidgetCreationParams(
+            PlatformWebViewWidgetCreationParams(
+              controller: _webViewController.platform,
+            ),
+            displayWithHybridComposition: true,
+          ),
     );
-    params =
-        AndroidWebViewWidgetCreationParams.fromPlatformWebViewWidgetCreationParams(
-          params,
-          displayWithHybridComposition: true,
-        );
-    return WebViewWidget.fromPlatformCreationParams(params: params);
   }
 
   Future<void> _finish(Uri uri) async {

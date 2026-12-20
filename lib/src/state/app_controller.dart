@@ -1,18 +1,62 @@
-import 'package:flutter/material.dart';
+import 'dart:async';
+import 'dart:math';
+
+import 'package:flutter/foundation.dart';
 
 import '../api/binary_coffee_api.dart';
 import '../models/podcast_episode.dart';
 import '../models/post.dart';
 import '../models/user_session.dart';
+import '../services/daily_widget.dart';
+import '../services/reminders.dart';
+import '../services/speech_engine.dart';
+import '../services/translator.dart';
+import '../ui/app_text.dart';
+import 'archive.dart';
+import 'conversations.dart';
+import 'daily_article.dart';
+import 'drafts.dart';
+import 'notes.dart';
+import 'podcast_controller.dart';
+import 'reading_paths.dart';
+import 'reading_progress.dart';
 import 'session_store.dart';
+import 'speech.dart';
 
 class AppController extends ChangeNotifier {
-  AppController({BinaryCoffeeApi? api, SessionStore? store})
-    : api = api ?? BinaryCoffeeApi(),
-      store = store ?? SessionStore();
+  AppController({
+    BinaryCoffeeApi? api,
+    SessionStore? store,
+    ArchiveStorage? archiveStorage,
+  }) : api = api ?? BinaryCoffeeApi(),
+       store = store ?? SessionStore() {
+    archive = ArticleArchive(api: this.api, storage: archiveStorage)
+      ..addListener(notifyListeners);
+    conversations = Conversations(api: this.api)..addListener(notifyListeners);
+    drafts = DraftsController(api: this.api);
+    // Only one voice at a time.
+    speech.onStart = podcast.pause;
+    podcast.onStart = speech.pause;
+  }
 
   final BinaryCoffeeApi api;
   final SessionStore store;
+  late final ArticleArchive archive;
+  late final Conversations conversations;
+  late final DraftsController drafts;
+  final ReadingProgress progress = ReadingProgress();
+  final NotesController notes = NotesController();
+  final PodcastController podcast = PodcastController();
+  final ArticleSpeech speech = ArticleSpeech(engine: createSpeechEngine());
+  final ArticleTranslator translator = ArticleTranslator();
+  final ReminderService _reminders = ReminderService();
+  final _random = Random();
+
+  List<ReadingPath> paths = const [];
+
+  /// Names of articles to open, from notifications. Kept until the UI is
+  /// ready to show them.
+  final StreamController<String> openRequests = StreamController();
 
   final int pageSize = 10;
   final List<Post> posts = [];
@@ -33,7 +77,9 @@ class AppController extends ChangeNotifier {
   bool loadingPodcasts = false;
   bool hasMore = true;
   bool darkMode = true;
-  bool notificationsEnabled = true;
+
+  /// Hour of the daily reminder, or null when it is off.
+  int? reminderHour;
   String languageCode = 'en';
   String search = '';
   String selectedTag = '';
@@ -43,6 +89,12 @@ class AppController extends ChangeNotifier {
   String? error;
   String? podcastError;
   String? newPostName;
+
+  /// Why each article of the current search matches.
+  final Map<String, String> snippets = {};
+
+  /// The feed comes from the copy on the device.
+  bool offline = false;
   int _feedRequest = 0;
 
   bool get _unfiltered =>
@@ -53,7 +105,7 @@ class AppController extends ChangeNotifier {
 
   Future<void> init() async {
     darkMode = await store.loadDarkMode();
-    notificationsEnabled = await store.loadNotifications();
+    reminderHour = await store.loadReminderHour();
     languageCode = await store.loadLanguageCode();
     session = await store.load();
     favoritePostIds
@@ -71,9 +123,24 @@ class AppController extends ChangeNotifier {
     cachedPosts
       ..clear()
       ..addAll(await store.loadCachedPosts());
+    await Future.wait([
+      progress.load(),
+      archive.load(),
+      notes.load(),
+      drafts.load(),
+      conversations.load(),
+      podcast.positions.load(),
+      loadReadingPaths().then((loaded) => paths = loaded),
+    ]);
     initialized = true;
     notifyListeners();
+    unawaited(_startReminders());
     await Future.wait([loadTags(), refresh(), loadHighlights(), syncLikes()]);
+    if (!offline) {
+      await archive.syncIfNeeded(latestPostId: posts.firstOrNull?.id);
+      await refreshConversations();
+    }
+    await _updateDailyPicks();
   }
 
   Future<void> loadPodcasts() async {
@@ -104,11 +171,19 @@ class AppController extends ChangeNotifier {
         ..clear()
         ..addAll(await api.getTags());
       notifyListeners();
-    } catch (_) {}
+    } catch (_) {
+      final names = {
+        for (final post in archive.posts)
+          for (final tag in post.tags) tag.name: tag,
+      };
+      if (tags.isEmpty) tags.addAll(names.values);
+      notifyListeners();
+    }
   }
 
   Future<void> refresh() async {
     posts.clear();
+    snippets.clear();
     hasMore = true;
     error = null;
     await _load(start: 0);
@@ -132,9 +207,25 @@ class AppController extends ChangeNotifier {
       topLikedPosts
         ..clear()
         ..addAll(results[2]);
-      notifyListeners();
-    } catch (_) {}
+    } catch (_) {
+      _fillFromArchive(topViewedPosts, (post) => post.views);
+      _fillFromArchive(topCommentedPosts, (post) => post.comments);
+      _fillFromArchive(topLikedPosts, (post) => post.likes);
+    }
+    notifyListeners();
   }
+
+  void _fillFromArchive(List<Post> rail, int Function(Post) metric) {
+    if (rail.isNotEmpty) return;
+    final ranked = [...archive.posts]
+      ..sort((a, b) => metric(b).compareTo(metric(a)));
+    rail.addAll(ranked.take(6));
+  }
+
+  Set<String> get _tagFilter => {
+    ...selectedTags,
+    if (selectedTag.isNotEmpty) selectedTag,
+  };
 
   Future<void> loadMore() async {
     if (!hasMore || loading || loadingMore) return;
@@ -143,6 +234,10 @@ class AppController extends ChangeNotifier {
 
   Future<void> _load({required int start, bool more = false}) async {
     final request = ++_feedRequest;
+    if (search.trim().isNotEmpty && archive.isNotEmpty) {
+      _showSearchResults();
+      return;
+    }
     loading = !more;
     loadingMore = more;
     notifyListeners();
@@ -159,8 +254,11 @@ class AppController extends ChangeNotifier {
       posts.addAll(next);
       hasMore = next.length >= pageSize;
       error = null;
+      offline = false;
     } catch (e) {
-      if (request == _feedRequest) error = e.toString();
+      if (request == _feedRequest && !_showArchive(start)) {
+        error = e.toString();
+      }
     } finally {
       if (request == _feedRequest) {
         loading = false;
@@ -168,6 +266,39 @@ class AppController extends ChangeNotifier {
         notifyListeners();
       }
     }
+  }
+
+  void _showSearchResults() {
+    final hits = archive.search(search, tags: _tagFilter, authorId: authorId);
+    posts
+      ..clear()
+      ..addAll([for (final hit in hits) hit.post]);
+    snippets
+      ..clear()
+      ..addAll({
+        for (final hit in hits)
+          if (hit.snippet.isNotEmpty) hit.post.id: hit.snippet,
+      });
+    hasMore = false;
+    loading = false;
+    loadingMore = false;
+    error = null;
+    notifyListeners();
+  }
+
+  /// Without connection the feed goes on with the copy on the device.
+  bool _showArchive(int start) {
+    if (archive.isEmpty) return false;
+    final page = archive
+        .filter(tags: _tagFilter, authorId: authorId)
+        .skip(start)
+        .take(pageSize)
+        .toList();
+    posts.addAll(page);
+    hasMore = page.length >= pageSize;
+    error = null;
+    offline = true;
+    return true;
   }
 
   Future<void> setSearch(String value) async {
@@ -229,16 +360,91 @@ class AppController extends ChangeNotifier {
     await store.saveDarkMode(value);
   }
 
-  Future<void> setNotifications(bool value) async {
-    notificationsEnabled = value;
+  Future<void> _startReminders() async {
+    try {
+      await _reminders.start(openRequests.add);
+    } catch (error) {
+      debugPrint('Reminders are not available: $error');
+    }
+  }
+
+  /// Returns false when the system does not allow notifications.
+  Future<bool> setReminderHour(int? hour) async {
+    if (hour != null && !await _reminders.requestPermission()) return false;
+    reminderHour = hour;
     notifyListeners();
-    await store.saveNotifications(value);
+    await store.saveReminderHour(hour);
+    await _updateDailyPicks();
+    return true;
+  }
+
+  /// Prepares the next reminders and the home screen widget.
+  Future<void> _updateDailyPicks() async {
+    final text = AppText(languageCode);
+    final hour = reminderHour;
+    final now = DateTime.now();
+    try {
+      if (hour == null) {
+        await _reminders.cancel();
+      } else {
+        await _reminders.schedule(
+          dailyPlan(
+            archive.posts,
+            from: now,
+            hour: hour,
+            days: ReminderService.days,
+          ),
+          title: text.articleOfTheDay,
+          channel: text.dailyReminder,
+        );
+      }
+      if (archive.isNotEmpty) {
+        await DailyWidget.update(
+          dailyPlan(
+            archive.posts,
+            from: DateTime(now.year, now.month, now.day - 1, 1),
+            hour: 0,
+            days: DailyWidget.days,
+          ),
+          label: text.articleOfTheDay,
+        );
+      }
+    } catch (error) {
+      debugPrint('Could not prepare the daily articles: $error');
+    }
+  }
+
+  Post? get todaysArticle => articleOfTheDay(archive.posts, DateTime.now());
+
+  List<Post> get weekAnniversaries =>
+      anniversaries(archive.posts, DateTime.now());
+
+  /// An article the user has not read, while there are any.
+  Post? randomArticle() {
+    final unread = [
+      for (final post in archive.posts)
+        if (!progress.isRead(post.id)) post,
+    ];
+    final options = unread.isEmpty ? archive.posts : unread;
+    return options.isEmpty ? null : options[_random.nextInt(options.length)];
   }
 
   Future<void> setLanguageCode(String value) async {
     languageCode = value == 'es' ? 'es' : 'en';
     notifyListeners();
     await store.saveLanguageCode(languageCode);
+    await _updateDailyPicks();
+  }
+
+  /// Links with a token are only accepted for a while after this: otherwise
+  /// any page could sign the user into an account that is not theirs.
+  Future<void> beginLogin() => store.saveLoginStart(DateTime.now());
+
+  Future<bool> _takePendingLogin() async {
+    final started = await store.loadLoginStart();
+    if (started == null) return false;
+    await store.saveLoginStart(null);
+    return DateTime.now().difference(started) < const Duration(minutes: 10);
   }
 
   Future<void> loginWithJwt(String jwt) async {
@@ -277,10 +483,13 @@ class AppController extends ChangeNotifier {
   }
 
   Future<bool> handleAuthRedirect(Uri uri) async {
-    if (uri.scheme != 'binarycoffee' || uri.host != 'auth') return false;
+    final fromLink = uri.scheme == 'binarycoffee' && uri.host == 'auth';
+    final fromPage = kIsWeb && uri.origin == Uri.base.origin;
+    if (!fromLink && !fromPage) return false;
     final fragmentParams = Uri.splitQueryString(uri.fragment);
     final token = uri.queryParameters['token'] ?? fragmentParams['token'];
     if (token == null || token.isEmpty) return false;
+    if (!await _takePendingLogin()) return false;
     await loginWithJwt(token);
     return true;
   }
@@ -359,14 +568,40 @@ class AppController extends ChangeNotifier {
       }
       return detail ?? cached ?? post;
     } catch (_) {
-      return cached ?? post;
+      return cached ?? archive.byId(post.id) ?? post;
     }
   }
 
   /// The copy on the device comes first: it has the body and the comments.
   Post? postById(String id) =>
       cachedPosts.where((post) => post.id == id).firstOrNull ??
-      posts.where((post) => post.id == id).firstOrNull;
+      posts.where((post) => post.id == id).firstOrNull ??
+      archive.byId(id);
+
+  /// Every article of an author, also without connection.
+  Future<List<Post>> authorPosts(String authorId) async {
+    try {
+      return await api.getAuthorPosts(authorId);
+    } catch (_) {
+      final local = archive.filter(authorId: authorId).toList();
+      if (local.isEmpty) rethrow;
+      return local;
+    }
+  }
+
+  /// Started and not finished, last one first.
+  List<Post> get continueReading => [
+    for (final id in progress.inProgress) ?postById(id),
+  ];
+
+  /// Article behind a link, also without connection.
+  Future<Post?> findPostByName(String name) async {
+    try {
+      return await api.getPostByName(name) ?? archive.byName(name);
+    } catch (_) {
+      return archive.byName(name);
+    }
+  }
 
   /// Last saved first.
   List<Post> get favoritePosts => [
@@ -394,17 +629,53 @@ class AppController extends ChangeNotifier {
     final jwt = session?.jwt;
     if (jwt == null) return;
     await _authorized(() => api.createComment(post.id, body, jwt));
+    await conversations.follow(post.id);
+    _updatePost(
+      post.id,
+      (current) => current.copyWith(comments: current.comments + 1),
+    );
+    notifyListeners();
   }
 
-  Future<void> createDraft(String title, String body) async {
-    final jwt = session?.jwt;
-    if (jwt == null) return;
-    await _authorized(() => api.createDraft(title, body, jwt));
+  Future<void> refreshConversations() {
+    final userId = session?.id;
+    return conversations.refresh(
+      userId: userId,
+      ownPostIds: [
+        if (userId != null)
+          for (final post in archive.filter(authorId: userId)) post.id,
+      ],
+    );
   }
+
+  Future<void> refreshDrafts() async {
+    final user = session;
+    if (user == null) return;
+    await _authorized(() => drafts.refresh(user.id, user.jwt));
+  }
+
+  Future<Draft> uploadDraft(Draft draft) =>
+      _authorized(() => drafts.upload(draft, session!.jwt));
+
+  Future<({String id, String url})> uploadImage(Uint8List bytes, String name) =>
+      _authorized(() => api.uploadImage(bytes, name, session!.jwt));
 
   Future<void> subscribe() async {
     final user = session;
     if (user?.jwt == null || user?.email == null) return;
     await _authorized(() => api.subscribe(user!.email!, user.jwt));
+  }
+
+  @override
+  void dispose() {
+    unawaited(openRequests.close());
+    speech.dispose();
+    podcast.dispose();
+    notes.dispose();
+    drafts.dispose();
+    conversations.dispose();
+    progress.dispose();
+    archive.dispose();
+    super.dispose();
   }
 }

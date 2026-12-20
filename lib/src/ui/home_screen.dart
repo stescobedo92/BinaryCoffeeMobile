@@ -1,23 +1,22 @@
 import 'dart:async';
 
 import 'package:app_links/app_links.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:just_audio/just_audio.dart';
-import 'package:share_plus/share_plus.dart';
-import 'package:url_launcher/url_launcher.dart';
+import 'package:flutter/services.dart';
 
-import '../api/binary_coffee_api.dart';
-import '../models/podcast_episode.dart';
-import '../models/post.dart';
+import '../content/article_markdown.dart';
 import '../state/app_controller.dart';
 import 'app_text.dart';
-import 'article_screen.dart';
-import 'author_screen.dart';
-import 'draft_sheet.dart';
+import 'draft_editor_screen.dart';
+import 'explore_tab.dart';
+import 'library_tab.dart';
+import 'navigation.dart';
+import 'podcast_tab.dart';
 import 'profile_sheet.dart';
 import 'widgets/common.dart';
 import 'widgets/feed.dart';
-import 'widgets/podcast.dart';
+import 'widgets/player_bar.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key, required this.controller});
@@ -28,15 +27,15 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
+enum _Tab { home, explore, library, podcasts }
+
 class _HomeScreenState extends State<HomeScreen> {
   final _scrollController = ScrollController();
   final _searchController = TextEditingController();
-  final _podcastPlayer = AudioPlayer();
   StreamSubscription<Uri>? _linkSubscription;
+  StreamSubscription<String>? _openSubscription;
   Timer? _debounce;
-  PodcastEpisode? _currentEpisode;
-  bool _podcastPreparing = false;
-  int _tabIndex = 0;
+  _Tab _tab = _Tab.home;
 
   AppController get controller => widget.controller;
 
@@ -44,393 +43,318 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _scrollController.addListener(() {
-      if (_scrollController.position.pixels >
-          _scrollController.position.maxScrollExtent - 320) {
+      if (_tab == _Tab.home &&
+          _scrollController.position.pixels >
+              _scrollController.position.maxScrollExtent - 320) {
         controller.loadMore();
       }
     });
-    _listenForAuthLinks();
+    // The stream also delivers the link that started the app.
+    _linkSubscription = AppLinks().uriLinkStream.listen(
+      _handleLink,
+      onError: (Object error) => debugPrint('Ignoring link: $error'),
+    );
+    _openSubscription = controller.openRequests.stream.listen((name) {
+      if (mounted) unawaited(openArticleByName(context, controller, name));
+    });
   }
 
   @override
   void dispose() {
     _debounce?.cancel();
     _linkSubscription?.cancel();
-    _podcastPlayer.dispose();
+    _openSubscription?.cancel();
     _scrollController.dispose();
     _searchController.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) {
-    final text = context.text;
-    return AnimatedBuilder(
-      animation: controller,
-      builder: (context, _) {
-        final width = MediaQuery.sizeOf(context).width;
-        final wide = width >= 840;
-        return Scaffold(
-          appBar: AppBar(
-            titleSpacing: 8,
-            title: Row(
-              children: [
-                Image.asset(
-                  'assets/images/title_icon.png',
-                  height: 22,
-                  width: 22,
-                  fit: BoxFit.contain,
-                ),
-                const SizedBox(width: 7),
-                Text(
-                  'Binary Coffee',
-                  style: TextStyle(
-                    color: Theme.of(context).colorScheme.primary,
-                    fontSize: 17,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ],
-            ),
-            actions: [
-              IconButton(
-                tooltip: controller.darkMode ? text.lightMode : text.darkMode,
-                onPressed: () => controller.setDarkMode(!controller.darkMode),
-                icon: Icon(
-                  controller.darkMode
-                      ? Icons.light_mode_outlined
-                      : Icons.dark_mode_outlined,
-                ),
-              ),
-              IconButton(
-                tooltip: text.language,
-                onPressed: () => controller.setLanguageCode(
-                  controller.languageCode == 'en' ? 'es' : 'en',
-                ),
-                icon: Text(
-                  controller.languageCode.toUpperCase(),
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ),
-              IconButton(
-                tooltip: text.profile,
-                onPressed: () => _openProfile(context),
-                icon: controller.session?.avatarUrl == null
-                    ? const Icon(Icons.person_outline)
-                    : CircleAvatar(
-                        radius: 13,
-                        backgroundImage: NetworkImage(
-                          controller.session!.avatarUrl!,
-                        ),
-                      ),
-              ),
-            ],
-          ),
-          body: RefreshIndicator(
-            onRefresh: controller.refresh,
-            child: CustomScrollView(
-              controller: _scrollController,
-              slivers: [
-                if (_tabIndex == 0) ..._homeSlivers(context, wide),
-                if (_tabIndex == 1)
-                  _savedSliver(
-                    context,
-                    title: text.saved,
-                    posts: controller.favoritePosts,
-                    empty: text.savedEmpty,
-                  ),
-                if (_tabIndex == 2)
-                  _savedSliver(
-                    context,
-                    title: text.history,
-                    posts: controller.readHistoryPosts,
-                    empty: text.historyEmpty,
-                  ),
-                if (_tabIndex == 3)
-                  _savedSliver(
-                    context,
-                    title: text.offline,
-                    posts: controller.cachedPosts,
-                    empty: text.offlineEmpty,
-                  ),
-                if (_tabIndex == 4) _podcastSliver(context),
-              ],
-            ),
-          ),
-          bottomNavigationBar: NavigationBar(
-            selectedIndex: _tabIndex,
-            onDestinationSelected: _selectTab,
-            destinations: [
-              NavigationDestination(
-                icon: const Icon(Icons.dynamic_feed_outlined),
-                selectedIcon: const Icon(Icons.dynamic_feed),
-                label: text.home,
-              ),
-              NavigationDestination(
-                icon: const Icon(Icons.bookmark_border),
-                selectedIcon: const Icon(Icons.bookmark),
-                label: text.saved,
-              ),
-              NavigationDestination(
-                icon: const Icon(Icons.history_outlined),
-                selectedIcon: const Icon(Icons.history),
-                label: text.history,
-              ),
-              NavigationDestination(
-                icon: const Icon(Icons.offline_pin_outlined),
-                selectedIcon: const Icon(Icons.offline_pin),
-                label: text.offline,
-              ),
-              NavigationDestination(
-                icon: const Icon(Icons.podcasts_outlined),
-                selectedIcon: const Icon(Icons.podcasts),
-                label: text.podcasts,
-              ),
-            ],
-          ),
-          floatingActionButton: controller.session == null
-              ? null
-              : FloatingActionButton.extended(
-                  onPressed: () => _openDraft(context),
-                  icon: const Icon(Icons.edit_note_outlined),
-                  label: Text(text.draft),
-                ),
-        );
-      },
-    );
-  }
-
-  List<Widget> _homeSlivers(BuildContext context, bool wide) => [
-    SliverToBoxAdapter(
-      child: FeedHeader(
-        controller: controller,
-        searchController: _searchController,
-        onSearch: _onSearchChanged,
-        onFilters: () => _openFilters(context),
-      ),
-    ),
-    if (controller.newPostName != null)
-      SliverToBoxAdapter(
-        child: Constrained(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-            child: FilledButton.tonalIcon(
-              onPressed: controller.refresh,
-              icon: const Icon(Icons.fiber_new_outlined),
-              label: Text(context.text.newArticles),
-            ),
-          ),
-        ),
-      ),
-    if (controller.authorName != null)
-      SliverToBoxAdapter(
-        child: Constrained(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-            child: MaterialBanner(
-              content: Text(context.text.authorPosts(controller.authorName!)),
-              leading: const Icon(Icons.person_search_outlined),
-              actions: [
-                TextButton(
-                  onPressed: controller.clearAuthorFilter,
-                  child: Text(context.text.clear),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    if (controller.search.isEmpty &&
-        controller.selectedTags.isEmpty &&
-        controller.authorName == null)
-      SliverToBoxAdapter(
-        child: Constrained(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
-            child: Column(
-              children: [
-                HighlightRail(
-                  title: context.text.mostViewed,
-                  posts: controller.topViewedPosts,
-                  onOpen: (post) => _openPost(context, post),
-                ),
-                HighlightRail(
-                  title: context.text.mostCommented,
-                  posts: controller.topCommentedPosts,
-                  onOpen: (post) => _openPost(context, post),
-                ),
-                HighlightRail(
-                  title: context.text.mostLiked,
-                  posts: controller.topLikedPosts,
-                  onOpen: (post) => _openPost(context, post),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    if (controller.loading && controller.posts.isEmpty)
-      const SliverFillRemaining(
-        child: Center(child: CircularProgressIndicator()),
-      ),
-    if (controller.error != null && controller.posts.isEmpty)
-      SliverFillRemaining(
-        child: ErrorState(
-          message: controller.error!,
-          onRetry: controller.refresh,
-        ),
-      ),
-    if (!controller.loading || controller.posts.isNotEmpty)
-      SliverPadding(
-        padding: EdgeInsets.fromLTRB(wide ? 24 : 12, 12, wide ? 24 : 12, 12),
-        sliver: SliverList.builder(
-          itemCount: controller.posts.length + 1,
-          itemBuilder: (context, index) {
-            if (index == controller.posts.length) {
-              return LoadMore(controller: controller);
-            }
-            final post = controller.posts[index];
-            return Constrained(
-              child: PostCard(
-                post: post,
-                index: index + 1,
-                signedIn: controller.session != null,
-                favorite: controller.favoritePostIds.contains(post.id),
-                liked: controller.likedPostIds.contains(post.id),
-                onAuthor: (author) => _openAuthor(context, author),
-                onLike: () => _guarded(context, () => controller.like(post)),
-                onFavorite: () => controller.toggleFavorite(post),
-                onShare: () => _share(post),
-                onOpen: () => _openPost(context, post),
-              ),
-            );
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([controller, controller.progress]),
+    builder: (context, _) => Scaffold(
+      appBar: _appBar(context),
+      body: RefreshIndicator(
+        onRefresh: _refresh,
+        child: CustomScrollView(
+          key: ValueKey(_tab),
+          controller: _scrollController,
+          physics: const AlwaysScrollableScrollPhysics(),
+          slivers: switch (_tab) {
+            _Tab.home => _homeSlivers(context),
+            _Tab.explore => [ExploreTab(controller: controller)],
+            _Tab.library => [LibraryTab(controller: controller)],
+            _Tab.podcasts => [PodcastTab(controller: controller)],
           },
         ),
       ),
-  ];
+      bottomNavigationBar: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          PlayerBar(
+            controller: controller,
+            onOpenPodcast: () => _select(_Tab.podcasts),
+          ),
+          _navigationBar(context),
+        ],
+      ),
+      floatingActionButton: controller.session == null || _tab != _Tab.home
+          ? null
+          : FloatingActionButton.extended(
+              onPressed: () => openDraftEditor(
+                context,
+                controller,
+                controller.drafts.create(),
+              ),
+              icon: const Icon(Icons.edit_note_outlined),
+              label: Text(context.text.draft),
+            ),
+    ),
+  );
 
-  void _selectTab(int value) {
-    setState(() => _tabIndex = value);
-    if (value == 4) unawaited(controller.loadPodcasts());
+  Widget _navigationBar(BuildContext context) {
+    final text = context.text;
+    final unseen = controller.conversations.unseen.length;
+    return NavigationBar(
+      selectedIndex: _tab.index,
+      onDestinationSelected: (index) => _select(_Tab.values[index]),
+      destinations: [
+        NavigationDestination(
+          icon: const Icon(Icons.dynamic_feed_outlined),
+          selectedIcon: const Icon(Icons.dynamic_feed),
+          label: text.home,
+        ),
+        NavigationDestination(
+          icon: Badge(
+            isLabelVisible: unseen > 0,
+            label: Text('$unseen'),
+            child: const Icon(Icons.explore_outlined),
+          ),
+          selectedIcon: const Icon(Icons.explore),
+          label: text.explore,
+        ),
+        NavigationDestination(
+          icon: const Icon(Icons.bookmarks_outlined),
+          selectedIcon: const Icon(Icons.bookmarks),
+          label: text.library,
+        ),
+        NavigationDestination(
+          icon: const Icon(Icons.podcasts_outlined),
+          selectedIcon: const Icon(Icons.podcasts),
+          label: text.podcasts,
+        ),
+      ],
+    );
   }
 
-  Widget _podcastSliver(BuildContext context) {
+  AppBar _appBar(BuildContext context) {
     final text = context.text;
-    if (!controller.loadingPodcasts &&
-        controller.podcastEpisodes.isEmpty &&
-        controller.podcastError == null) {
-      unawaited(controller.loadPodcasts());
-    }
-    return SliverPadding(
-      padding: const EdgeInsets.fromLTRB(12, 16, 12, 88),
-      sliver: SliverList(
-        delegate: SliverChildListDelegate([
-          Constrained(
-            child: PodcastHeader(
-              onOpenSpotify: () => launchUrl(
-                Uri.parse(BinaryCoffeeApi.espacioBinarioSpotifyUrl),
-                mode: LaunchMode.externalApplication,
-              ),
+    return AppBar(
+      titleSpacing: 8,
+      title: Row(
+        children: [
+          Image.asset(
+            'assets/images/title_icon.png',
+            height: 22,
+            width: 22,
+            fit: BoxFit.contain,
+          ),
+          const SizedBox(width: 7),
+          Text(
+            'Binary Coffee',
+            style: TextStyle(
+              color: Theme.of(context).colorScheme.primary,
+              fontSize: 17,
+              fontWeight: FontWeight.w700,
             ),
           ),
-          if (_currentEpisode != null)
-            Constrained(
-              child: Padding(
-                padding: const EdgeInsets.only(top: 10),
-                child: PodcastPlayerBanner(
-                  episode: _currentEpisode!,
-                  player: _podcastPlayer,
-                  preparing: _podcastPreparing,
-                  onBack: _closePodcastPlayer,
-                  onPlayPause: () => _playPauseEpisode(_currentEpisode!),
-                ),
+        ],
+      ),
+      actions: [
+        IconButton(
+          tooltip: controller.darkMode ? text.lightMode : text.darkMode,
+          onPressed: () => controller.setDarkMode(!controller.darkMode),
+          icon: Icon(
+            controller.darkMode
+                ? Icons.light_mode_outlined
+                : Icons.dark_mode_outlined,
+          ),
+        ),
+        IconButton(
+          tooltip: text.language,
+          onPressed: () => controller.setLanguageCode(
+            controller.languageCode == 'en' ? 'es' : 'en',
+          ),
+          icon: Text(
+            controller.languageCode.toUpperCase(),
+            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+          ),
+        ),
+        IconButton(
+          tooltip: text.profile,
+          onPressed: () => openProfile(context, controller),
+          icon: controller.session == null
+              ? const Icon(Icons.person_outline)
+              : UserAvatar(url: controller.session!.avatarUrl, radius: 13),
+        ),
+      ],
+    );
+  }
+
+  List<Widget> _homeSlivers(BuildContext context) {
+    final text = context.text;
+    final searching = controller.search.trim().isNotEmpty;
+    final filtered =
+        searching ||
+        controller.selectedTag.isNotEmpty ||
+        controller.selectedTags.isNotEmpty ||
+        controller.authorName != null;
+    final wide = MediaQuery.sizeOf(context).width >= 840;
+    Widget notice(Widget child) => SliverToBoxAdapter(
+      child: Constrained(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+          child: child,
+        ),
+      ),
+    );
+    return [
+      SliverToBoxAdapter(
+        child: FeedHeader(
+          controller: controller,
+          searchController: _searchController,
+          onSearch: _onSearchChanged,
+          onFilters: () => _openFilters(context),
+        ),
+      ),
+      if (controller.offline)
+        notice(
+          Row(
+            children: [
+              const Icon(Icons.cloud_off_outlined, size: 18),
+              const SizedBox(width: 8),
+              Expanded(child: Text(text.showingOffline)),
+              TextButton(
+                onPressed: controller.refresh,
+                child: Text(text.retry),
               ),
+            ],
+          ),
+        ),
+      if (controller.newPostName != null)
+        notice(
+          FilledButton.tonalIcon(
+            onPressed: controller.refresh,
+            icon: const Icon(Icons.fiber_new_outlined),
+            label: Text(text.newArticles),
+          ),
+        ),
+      if (controller.authorName != null)
+        notice(
+          MaterialBanner(
+            content: Text(text.authorPosts(controller.authorName!)),
+            leading: const Icon(Icons.person_search_outlined),
+            actions: [
+              TextButton(
+                onPressed: controller.clearAuthorFilter,
+                child: Text(text.clear),
+              ),
+            ],
+          ),
+        ),
+      if (!filtered) SliverToBoxAdapter(child: _rails(context)),
+      if (controller.loading && controller.posts.isEmpty)
+        const SliverFillRemaining(
+          hasScrollBody: false,
+          child: Center(child: CircularProgressIndicator()),
+        )
+      else if (controller.error != null && controller.posts.isEmpty)
+        SliverFillRemaining(
+          hasScrollBody: false,
+          child: ErrorState(
+            message: controller.error!,
+            onRetry: controller.refresh,
+          ),
+        )
+      else if (searching && controller.posts.isEmpty)
+        SliverFillRemaining(
+          hasScrollBody: false,
+          child: Center(child: Text(text.noResults(controller.search.trim()))),
+        )
+      else
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(wide ? 24 : 12, 12, wide ? 24 : 12, 12),
+          sliver: SliverList.builder(
+            itemCount: controller.posts.length + 1,
+            itemBuilder: (context, index) => index == controller.posts.length
+                ? LoadMore(controller: controller)
+                : Constrained(
+                    child: PostCard(
+                      controller: controller,
+                      post: controller.posts[index],
+                      index: index + 1,
+                    ),
+                  ),
+          ),
+        ),
+    ];
+  }
+
+  Widget _rails(BuildContext context) {
+    final text = context.text;
+    final progress = controller.progress;
+    return Constrained(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+        child: Column(
+          children: [
+            HighlightRail(
+              title: text.continueReading,
+              posts: controller.continueReading,
+              caption: (post) => '${(progress.of(post.id) * 100).round()}%',
+              progress: (post) => progress.of(post.id),
+              onOpen: (post) => openArticle(context, controller, post),
             ),
-          const SizedBox(height: 10),
-          if (controller.loadingPodcasts)
-            const Padding(
-              padding: EdgeInsets.only(top: 80),
-              child: Center(child: CircularProgressIndicator()),
-            )
-          else if (controller.podcastError != null)
-            Constrained(
-              child: ErrorState(
-                message: controller.podcastError!,
-                onRetry: controller.refreshPodcasts,
+            for (final (title, posts) in [
+              (text.mostViewed, controller.topViewedPosts),
+              (text.mostCommented, controller.topCommentedPosts),
+              (text.mostLiked, controller.topLikedPosts),
+            ])
+              HighlightRail(
+                title: title,
+                posts: posts,
+                onOpen: (post) => openArticle(context, controller, post),
               ),
-            )
-          else if (controller.podcastEpisodes.isEmpty)
-            EmptyLibrary(title: text.podcasts, message: text.podcastEmpty)
-          else
-            for (final episode in controller.podcastEpisodes.where(
-              (episode) => episode.id != _currentEpisode?.id,
-            ))
-              Constrained(
-                child: PodcastEpisodeCard(
-                  episode: episode,
-                  selected: false,
-                  preparing: false,
-                  player: _podcastPlayer,
-                  onPlayPause: () => _playPauseEpisode(episode),
-                ),
-              ),
-        ]),
+          ],
+        ),
       ),
     );
   }
 
-  Widget _savedSliver(
-    BuildContext context, {
-    required String title,
-    required List<Post> posts,
-    required String empty,
-  }) {
-    return SliverPadding(
-      padding: const EdgeInsets.fromLTRB(12, 16, 12, 88),
-      sliver: posts.isEmpty
-          ? SliverFillRemaining(
-              hasScrollBody: false,
-              child: EmptyLibrary(title: title, message: empty),
-            )
-          : SliverList.builder(
-              itemCount: posts.length + 1,
-              itemBuilder: (context, index) {
-                if (index == 0) {
-                  return Constrained(
-                    child: Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
-                      child: Text(
-                        title,
-                        style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                    ),
-                  );
-                }
-                final post = posts[index - 1];
-                return Constrained(
-                  child: PostCard(
-                    post: post,
-                    index: index,
-                    signedIn: controller.session != null,
-                    favorite: controller.favoritePostIds.contains(post.id),
-                    liked: controller.likedPostIds.contains(post.id),
-                    onAuthor: (author) => _openAuthor(context, author),
-                    onLike: () =>
-                        _guarded(context, () => controller.like(post)),
-                    onFavorite: () => controller.toggleFavorite(post),
-                    onShare: () => _share(post),
-                    onOpen: () => _openPost(context, post),
-                  ),
-                );
-              },
-            ),
-    );
+  void _select(_Tab tab) {
+    if (tab == _tab) {
+      if (_scrollController.hasClients) {
+        _scrollController.animateTo(
+          0,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOut,
+        );
+      }
+      return;
+    }
+    setState(() => _tab = tab);
+    if (tab == _Tab.podcasts) unawaited(controller.loadPodcasts());
   }
+
+  Future<void> _refresh() => switch (_tab) {
+    _Tab.home => controller.refresh(),
+    _Tab.explore => Future.wait([
+      controller.archive.sync(),
+      controller.refreshConversations(),
+    ]),
+    _Tab.library => controller.archive.sync(),
+    _Tab.podcasts => controller.refreshPodcasts(),
+  };
 
   void _onSearchChanged(String value) {
     _debounce?.cancel();
@@ -440,62 +364,36 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  void _listenForAuthLinks() {
-    final appLinks = AppLinks();
-    appLinks.getInitialLink().then(_handleAuthLink);
-    _linkSubscription = appLinks.uriLinkStream.listen(_handleAuthLink);
+  Future<void> _handleLink(Uri uri) async {
+    if (await _finishLogin(uri) || !mounted) return;
+    final segments = uri.pathSegments;
+    final target = uri.scheme == 'binarycoffee'
+        ? uri.host == 'post' && segments.isNotEmpty
+              ? ArticleLink(segments.first)
+              : null
+        : resolveLink(uri.toString());
+    if (target is ArticleLink) {
+      await openArticleByName(context, controller, target.name);
+    }
   }
 
-  Future<void> _handleAuthLink(Uri? uri) async {
-    if (uri == null) return;
-    final handled = await controller.handleAuthRedirect(uri);
-    if (handled && mounted) {
-      Navigator.of(context).maybePop();
-      showSnack(context, context.text.githubSignedIn);
-      return;
-    }
-    final name = _postNameFromUri(uri);
-    if (name == null || !mounted) return;
+  Future<bool> _finishLogin(Uri uri) async {
     try {
-      final post = await controller.api.getPostByName(name);
-      if (post != null && mounted) _openPost(context, post);
-    } catch (_) {}
-  }
-
-  String? _postNameFromUri(Uri uri) {
-    if (uri.scheme == 'binarycoffee' && uri.host == 'post') {
-      return uri.pathSegments.isEmpty ? null : uri.pathSegments.first;
+      if (!await controller.handleAuthRedirect(uri)) return false;
+    } catch (error) {
+      if (mounted) showSnack(context, error.toString());
+      return true;
+    } finally {
+      if (kIsWeb && uri.queryParameters.containsKey('token')) {
+        // The token must not stay in the address nor in the history.
+        await SystemNavigator.routeInformationUpdated(
+          uri: Uri(path: Uri.base.path),
+          replace: true,
+        );
+      }
     }
-    if (uri.host == 'binarycoffee.dev' &&
-        uri.pathSegments.length >= 2 &&
-        uri.pathSegments.first == 'post') {
-      return uri.pathSegments[1];
-    }
-    return null;
-  }
-
-  Future<void> _guarded(
-    BuildContext context,
-    Future<void> Function() action,
-  ) async {
-    if (controller.session == null) {
-      _openProfile(context);
-      return;
-    }
-    try {
-      await action();
-    } catch (e) {
-      if (context.mounted) showSnack(context, e.toString());
-    }
-  }
-
-  void _openProfile(BuildContext context) {
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (_) => ProfileSheet(controller: controller),
-    );
+    if (mounted) showSnack(context, context.text.githubSignedIn);
+    return true;
   }
 
   void _openFilters(BuildContext context) {
@@ -505,79 +403,5 @@ class _HomeScreenState extends State<HomeScreen> {
       showDragHandle: true,
       builder: (_) => FilterSheet(controller: controller),
     );
-  }
-
-  void _openDraft(BuildContext context) {
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (_) => DraftSheet(controller: controller),
-    );
-  }
-
-  void _openPost(BuildContext context, Post post) {
-    controller.markOpened(post);
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => PostDetailScreen(controller: controller, post: post),
-      ),
-    );
-  }
-
-  void _openAuthor(BuildContext context, Author author) {
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) =>
-            AuthorDetailScreen(controller: controller, author: author),
-      ),
-    );
-  }
-
-  Future<void> _share(Post post) async {
-    await SharePlus.instance.share(
-      ShareParams(
-        text: '${post.title}\n${BinaryCoffeeApi.siteUrl}/post/${post.name}',
-      ),
-    );
-  }
-
-  Future<void> _playPauseEpisode(PodcastEpisode episode) async {
-    if (_podcastPreparing) return;
-    final sameEpisode = _currentEpisode?.id == episode.id;
-    if (sameEpisode && _podcastPlayer.playing) {
-      await _podcastPlayer.pause();
-      if (mounted) setState(() {});
-      return;
-    }
-    try {
-      setState(() {
-        _currentEpisode = episode;
-        _podcastPreparing = !sameEpisode;
-      });
-      if (!sameEpisode) {
-        await _podcastPlayer.setUrl(episode.audioUrl);
-      }
-      if (mounted) {
-        setState(() => _podcastPreparing = false);
-      }
-      unawaited(_podcastPlayer.play());
-    } catch (e) {
-      if (mounted) showSnack(context, e.toString());
-    } finally {
-      if (mounted && _podcastPreparing) {
-        setState(() => _podcastPreparing = false);
-      }
-    }
-  }
-
-  Future<void> _closePodcastPlayer() async {
-    await _podcastPlayer.stop();
-    if (mounted) {
-      setState(() {
-        _currentEpisode = null;
-        _podcastPreparing = false;
-      });
-    }
   }
 }
