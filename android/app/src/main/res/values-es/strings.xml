@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="daily_article_name">Artículo del día</string>
+    <string name="daily_article_description">Un artículo distinto de Binary Coffee cada día</string>
+    <string name="daily_article_empty">Abre Binary Coffee para descargar los artículos</string>
+</resources>

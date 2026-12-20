@@ -2,11 +2,12 @@ package dev.binarycoffee.binary_coffee_mobile
 
 import android.content.ComponentName
 import android.content.pm.PackageManager
+import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
-import io.flutter.embedding.android.FlutterActivity
 import io.flutter.plugin.common.MethodChannel
 
-class MainActivity : FlutterActivity() {
+// AudioServiceActivity keeps the podcast playing in the background.
+class MainActivity : AudioServiceActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "binarycoffee/app_icon")
@@ -18,6 +19,20 @@ class MainActivity : FlutterActivity() {
 
                 val dark = call.argument<Boolean>("dark") ?: true
                 setLauncherIcon(dark)
+                result.success(null)
+            }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "binarycoffee/daily_widget")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "update") {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+
+                DailyArticleWidget.save(
+                    applicationContext,
+                    label = call.argument<String>("label").orEmpty(),
+                    picks = call.argument<String>("picks") ?: "[]",
+                )
                 result.success(null)
             }
     }
