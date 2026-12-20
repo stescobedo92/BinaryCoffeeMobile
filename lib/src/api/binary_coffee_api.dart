@@ -74,13 +74,6 @@ class BinaryCoffeeApi {
         : Post.fromJson(posts.first as Map<String, dynamic>);
   }
 
-  Future<List<Post>> getSimilarPosts(String postId) async {
-    final data = await _graphql(_similarQuery, {'id': postId, 'limit': 3});
-    return ((data['postsSimilar']?['data'] as List<dynamic>?) ?? const [])
-        .map((item) => Post.fromJson(item as Map<String, dynamic>))
-        .toList();
-  }
-
   Future<List<Post>> getTopPosts({
     String metric = 'views',
     int limit = 6,
@@ -101,17 +94,37 @@ class BinaryCoffeeApi {
     return UserSession.fromMe(data['me'] as Map<String, dynamic>, jwt);
   }
 
-  Future<void> likePost(String postId, String jwt) async {
+  /// Ids of the articles the user likes, as known by the server.
+  Future<Set<String>> getLikedPostIds(String userId, String jwt) async {
+    const pageSize = 100;
+    final ids = <String>{};
+    for (var start = 0; ; start += pageSize) {
+      final data = await _graphql(_likedPostsQuery, {
+        'user': userId,
+        'limit': pageSize,
+        'start': start,
+      }, jwt);
+      final page = (data['opinions']?['data'] as List<dynamic>?) ?? const [];
+      for (final item in page) {
+        final id = item['attributes']?['post']?['data']?['id']?.toString();
+        if (id != null) ids.add(id);
+      }
+      if (page.length < pageSize) return ids;
+    }
+  }
+
+  Future<void> likePost(String postId, String userId, String jwt) async {
     await _graphql(
-      r'mutation($post: ID!) { createLikePost(post: $post) { data { id } } }',
-      {'post': postId},
+      r'mutation($post: ID!, $user: ID!) { createOpinion(data: { post: $post, user: $user, type: "like" }) { data { id } } }',
+      {'post': postId, 'user': userId},
       jwt,
     );
   }
 
+  /// The server resolves the opinion to delete from the id of the article.
   Future<void> unlikePost(String postId, String jwt) async {
     await _graphql(
-      r'mutation($post: ID!) { removeLikePost(post: $post) { data { id } } }',
+      r'mutation($post: ID!) { deleteOpinion(id: $post) { data { id } } }',
       {'post': postId},
       jwt,
     );
@@ -131,21 +144,18 @@ class BinaryCoffeeApi {
     await _graphql(
       r'mutation($data: PostInput!) { createPost(data: $data) { data { id } } }',
       {
-        'data': {
-          'title': title,
-          'body': body,
-          'name': _slugify(title),
-          'enable': false,
-        },
+        'data': {'title': title, 'body': body, 'enable': false},
       },
       jwt,
     );
   }
 
   Future<void> subscribe(String email, String jwt) async {
-    await _graphql('mutation($email: String!) { subscribe(email: $email) }', {
-      'email': email,
-    }, jwt);
+    await _graphql(
+      r'mutation($email: String!) { subscribe(email: $email) { verified } }',
+      {'email': email},
+      jwt,
+    );
   }
 
   Future<List<PodcastEpisode>> getEspacioBinarioEpisodes() async {
@@ -223,7 +233,10 @@ class BinaryCoffeeApi {
       body: jsonEncode({'query': query, 'variables': variables}),
     );
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw BinaryCoffeeApiException('HTTP ${response.statusCode}');
+      throw BinaryCoffeeApiException(
+        'HTTP ${response.statusCode}',
+        unauthorized: response.statusCode == 401,
+      );
     }
     final decoded = jsonDecode(response.body) as Map<String, dynamic>;
     final errors = decoded['errors'] as List<dynamic>?;
@@ -234,11 +247,6 @@ class BinaryCoffeeApi {
     }
     return decoded['data'] as Map<String, dynamic>;
   }
-
-  String _slugify(String value) => value
-      .toLowerCase()
-      .replaceAll(RegExp(r'[^a-z0-9]+'), '-')
-      .replaceAll(RegExp(r'(^-|-$)'), '');
 
   static Duration? _parseDuration(String? value) {
     if (value == null || value.trim().isEmpty) return null;
@@ -277,8 +285,12 @@ class BinaryCoffeeApi {
 }
 
 class BinaryCoffeeApiException implements Exception {
-  BinaryCoffeeApiException(this.message);
+  BinaryCoffeeApiException(this.message, {this.unauthorized = false});
   final String message;
+
+  /// The session token is missing, expired or revoked.
+  final bool unauthorized;
+
   @override
   String toString() => message;
 }
@@ -289,9 +301,9 @@ query($limit: Int, $start: Int, $sort: [String], $filters: PostFiltersInput) {
     data {
       id
       attributes {
-        title name body views likes comments createdAt publishedAt
+        title name body views likes comments readingTime createdAt publishedAt
         banner { data { attributes { url, formats } } }
-        author { data { id, attributes { username, email, avatarUrl, avatar { data { attributes { url, formats } } } } } }
+        author { data { id, attributes { username, avatarUrl, avatar { data { attributes { url, formats } } } } } }
         tags { data { id, attributes { name } } }
       }
     }
@@ -307,7 +319,7 @@ query($name: String!) {
       attributes {
         title name body views likes comments readingTime createdAt publishedAt
         banner { data { attributes { url, formats } } }
-        author { data { id, attributes { username, email, avatarUrl, avatar { data { attributes { url, formats } } } } } }
+        author { data { id, attributes { username, avatarUrl, avatar { data { attributes { url, formats } } } } } }
         tags { data { id, attributes { name } } }
         commentsList {
           data {
@@ -333,10 +345,13 @@ query($name: String!) {
 }
 ''';
 
-const _similarQuery = r'''
-query($id: ID!, $limit: Int) {
-  postsSimilar(id: $id, limit: $limit) {
-    data { id, attributes { title name body views likes comments publishedAt } }
+const _likedPostsQuery = r'''
+query($user: ID!, $limit: Int, $start: Int) {
+  opinions(
+    pagination: { limit: $limit, start: $start }
+    filters: { type: { eq: "like" }, user: { id: { eq: $user } } }
+  ) {
+    data { attributes { post { data { id } } } }
   }
 }
 ''';

@@ -1,21 +1,34 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/post.dart';
 import '../models/user_session.dart';
 
 class SessionStore {
+  SessionStore({FlutterSecureStorage? secureStorage})
+    : _secure =
+          secureStorage ??
+          const FlutterSecureStorage(
+            // The data protection keychain needs a signed app with a
+            // provisioning profile; the login keychain works in every build.
+            mOptions: MacOsOptions(usesDataProtectionKeychain: false),
+          );
+
+  final FlutterSecureStorage _secure;
+
   static const _keys = [
     'id',
     'username',
     'email',
     'avatarUrl',
-    'jwt',
     'confirmed',
     'blocked',
     'roleName',
   ];
+  static const _jwtKey = 'session.jwt';
   static const _favoritePostIdsKey = 'blog.favoritePostIds';
   static const _readHistoryPostIdsKey = 'blog.readHistoryPostIds';
   static const _recentSearchesKey = 'blog.recentSearches';
@@ -27,19 +40,22 @@ class SessionStore {
 
   Future<UserSession?> load() async {
     final prefs = await SharedPreferences.getInstance();
-    final jwt = prefs.getString('session.jwt');
+    final jwt = await _loadJwt(prefs);
     final username = prefs.getString('session.username');
     if (jwt == null || username == null) return null;
     return UserSession.fromPrefs({
       for (final key in _keys)
         if (prefs.getString('session.$key') != null)
           key: prefs.getString('session.$key')!,
+      'jwt': jwt,
     });
   }
 
   Future<void> save(UserSession session) async {
     final prefs = await SharedPreferences.getInstance();
+    await _saveJwt(session.jwt);
     for (final entry in session.toPrefs().entries) {
+      if (entry.key == 'jwt') continue;
       await prefs.setString('session.${entry.key}', entry.value);
     }
   }
@@ -48,6 +64,38 @@ class SessionStore {
     final prefs = await SharedPreferences.getInstance();
     for (final key in _keys) {
       await prefs.remove('session.$key');
+    }
+    await prefs.remove(_jwtKey);
+    try {
+      await _secure.delete(key: _jwtKey);
+    } catch (error) {
+      debugPrint('Could not delete the session token: $error');
+    }
+  }
+
+  /// Versions up to 1.0.0 kept the token in plain preferences: move it.
+  Future<String?> _loadJwt(SharedPreferences prefs) async {
+    final legacy = prefs.getString(_jwtKey);
+    if (legacy != null) {
+      await _saveJwt(legacy);
+      await prefs.remove(_jwtKey);
+      return legacy;
+    }
+    try {
+      return await _secure.read(key: _jwtKey);
+    } catch (error) {
+      debugPrint('Could not read the session token: $error');
+      return null;
+    }
+  }
+
+  /// Without a system keyring (some Linux desktops) the session only lasts
+  /// until the app closes: the token is never written in the clear.
+  Future<void> _saveJwt(String jwt) async {
+    try {
+      await _secure.write(key: _jwtKey, value: jwt);
+    } catch (error) {
+      debugPrint('Could not store the session token: $error');
     }
   }
 
@@ -144,8 +192,17 @@ class SessionStore {
     final posts = <Post>[];
 
     for (final postId in postIds) {
-      final post = _decodePost(prefs.getString(_cachedPostKey(postId)));
-      if (post != null) posts.add(post);
+      final raw = prefs.getString(_cachedPostKey(postId));
+      final post = _decodePost(raw);
+      if (post == null) continue;
+      posts.add(post);
+      // Versions up to 1.0.0 also stored the email of the author.
+      if (raw!.contains('"email":')) {
+        await prefs.setString(
+          _cachedPostKey(postId),
+          jsonEncode(post.toJson()),
+        );
+      }
     }
 
     return posts;
@@ -160,10 +217,17 @@ class SessionStore {
     final prefs = await SharedPreferences.getInstance();
     final postIds = prefs.getStringList(_cachedPostIdsKey) ?? const [];
     await prefs.setString(_cachedPostKey(post.id), jsonEncode(post.toJson()));
-    final updated = _moveToFront(postIds, post.id);
-    final kept = updated.take(_maxCachedPosts).toList();
-    for (final staleId in updated.skip(_maxCachedPosts)) {
-      await prefs.remove(_cachedPostKey(staleId));
+    final favorites =
+        prefs.getStringList(_favoritePostIdsKey)?.toSet() ?? const <String>{};
+    final kept = <String>[];
+    var recent = 0;
+    for (final id in _moveToFront(postIds, post.id)) {
+      // Saved articles stay on the device until the user removes them.
+      if (favorites.contains(id) || recent++ < _maxCachedPosts) {
+        kept.add(id);
+      } else {
+        await prefs.remove(_cachedPostKey(id));
+      }
     }
     await prefs.setStringList(_cachedPostIdsKey, kept);
   }

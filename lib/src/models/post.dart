@@ -32,12 +32,7 @@ class MediaAsset {
 }
 
 class Author {
-  Author({
-    required this.id,
-    required this.username,
-    this.email,
-    this.avatarUrl,
-  });
+  Author({required this.id, required this.username, this.avatarUrl});
 
   factory Author.fromJson(Map<String, dynamic>? json) {
     final data = json?['data'] as Map<String, dynamic>?;
@@ -49,7 +44,6 @@ class Author {
     return Author(
       id: data?['id']?.toString() ?? '',
       username: username,
-      email: attrs?['email'] as String?,
       avatarUrl:
           avatar.best ??
           attrs?['avatarUrl'] as String? ??
@@ -59,7 +53,6 @@ class Author {
 
   final String id;
   final String username;
-  final String? email;
   final String? avatarUrl;
 
   Map<String, dynamic> toJson() => {
@@ -67,7 +60,6 @@ class Author {
       'id': id,
       'attributes': {
         'username': username,
-        if (email != null) 'email': email,
         if (avatarUrl != null) 'avatarUrl': avatarUrl,
       },
     },
@@ -194,6 +186,29 @@ class Post {
   final Author author;
   final List<Tag> tags;
   final List<Comment> commentsList;
+
+  /// The server measures [readingTime] in seconds.
+  int get readingMinutes {
+    final minutes = ((readingTime ?? 0) / 60).round();
+    return minutes < 1 ? 1 : minutes;
+  }
+
+  Post copyWith({int? likes, int? comments, List<Comment>? commentsList}) =>
+      Post(
+        id: id,
+        title: title,
+        name: name,
+        body: body,
+        views: views,
+        likes: likes ?? this.likes,
+        comments: comments ?? this.comments,
+        readingTime: readingTime,
+        publishedAt: publishedAt,
+        bannerUrl: bannerUrl,
+        author: author,
+        tags: tags,
+        commentsList: commentsList ?? this.commentsList,
+      );
 
   Map<String, dynamic> toJson() => {
     'id': id,

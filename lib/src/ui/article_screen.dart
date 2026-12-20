@@ -1,6 +1,6 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_markdown/flutter_markdown.dart';
+import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:intl/intl.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -112,7 +112,7 @@ class _PostDetailScreenState extends State<PostDetailScreen> {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      '${post.author.username} · ${post.readingTime ?? 0} ${text.minRead} · ${DateFormat.yMMMd(text.locale).format(post.publishedAt)}',
+                      '${post.author.username} · ${post.readingMinutes} ${text.minRead} · ${DateFormat.yMMMd(text.locale).format(post.publishedAt)}',
                     ),
                     const SizedBox(height: 12),
                     Wrap(

@@ -43,6 +43,13 @@ class AppController extends ChangeNotifier {
   String? error;
   String? podcastError;
   String? newPostName;
+  int _feedRequest = 0;
+
+  bool get _unfiltered =>
+      search.trim().isEmpty &&
+      selectedTag.isEmpty &&
+      selectedTags.isEmpty &&
+      authorId == null;
 
   Future<void> init() async {
     darkMode = await store.loadDarkMode();
@@ -66,7 +73,7 @@ class AppController extends ChangeNotifier {
       ..addAll(await store.loadCachedPosts());
     initialized = true;
     notifyListeners();
-    await Future.wait([loadTags(), refresh(), loadHighlights()]);
+    await Future.wait([loadTags(), refresh(), loadHighlights(), syncLikes()]);
   }
 
   Future<void> loadPodcasts() async {
@@ -105,7 +112,8 @@ class AppController extends ChangeNotifier {
     hasMore = true;
     error = null;
     await _load(start: 0);
-    await _detectNewPost();
+    // A filtered feed does not start with the latest article.
+    if (_unfiltered) await _detectNewPost();
   }
 
   Future<void> loadHighlights() async {
@@ -134,6 +142,7 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> _load({required int start, bool more = false}) async {
+    final request = ++_feedRequest;
     loading = !more;
     loadingMore = more;
     notifyListeners();
@@ -146,15 +155,18 @@ class AppController extends ChangeNotifier {
         tags: selectedTags.toList(),
         authorId: authorId ?? '',
       );
+      if (request != _feedRequest) return;
       posts.addAll(next);
       hasMore = next.length >= pageSize;
       error = null;
     } catch (e) {
-      error = e.toString();
+      if (request == _feedRequest) error = e.toString();
     } finally {
-      loading = false;
-      loadingMore = false;
-      notifyListeners();
+      if (request == _feedRequest) {
+        loading = false;
+        loadingMore = false;
+        notifyListeners();
+      }
     }
   }
 
@@ -233,6 +245,35 @@ class AppController extends ChangeNotifier {
     session = await api.getMe(jwt);
     await store.save(session!);
     notifyListeners();
+    await syncLikes();
+  }
+
+  /// Brings the likes given from the website or another device.
+  Future<void> syncLikes() async {
+    final user = session;
+    if (user == null) return;
+    try {
+      final ids = await _authorized(
+        () => api.getLikedPostIds(user.id, user.jwt),
+      );
+      likedPostIds
+        ..clear()
+        ..addAll(ids);
+      await store.saveLikedPostIds(likedPostIds);
+      notifyListeners();
+    } catch (error) {
+      debugPrint('Could not sync likes: $error');
+    }
+  }
+
+  /// Runs an action that needs the session and signs out when it expired.
+  Future<T> _authorized<T>(Future<T> Function() action) async {
+    try {
+      return await action();
+    } on BinaryCoffeeApiException catch (error) {
+      if (error.unauthorized) await logout();
+      rethrow;
+    }
   }
 
   Future<bool> handleAuthRedirect(Uri uri) async {
@@ -251,17 +292,36 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> like(Post post) async {
-    final jwt = session?.jwt;
-    if (jwt == null) return;
-    if (likedPostIds.contains(post.id)) {
-      await api.unlikePost(post.id, jwt);
+    final user = session;
+    if (user == null) return;
+    final liked = likedPostIds.contains(post.id);
+    if (liked) {
+      await _authorized(() => api.unlikePost(post.id, user.jwt));
       likedPostIds.remove(post.id);
     } else {
-      await api.likePost(post.id, jwt);
+      await _authorized(() => api.likePost(post.id, user.id, user.jwt));
       likedPostIds.add(post.id);
     }
+    _updatePost(
+      post.id,
+      (current) => current.copyWith(likes: current.likes + (liked ? -1 : 1)),
+    );
+    notifyListeners();
     await store.saveLikedPostIds(likedPostIds);
-    await refresh();
+  }
+
+  void _updatePost(String id, Post Function(Post) update) {
+    for (final list in [
+      posts,
+      cachedPosts,
+      topViewedPosts,
+      topCommentedPosts,
+      topLikedPosts,
+    ]) {
+      for (var i = 0; i < list.length; i++) {
+        if (list[i].id == id) list[i] = update(list[i]);
+      }
+    }
   }
 
   Future<void> toggleFavorite(Post post) async {
@@ -303,15 +363,18 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  /// The copy on the device comes first: it has the body and the comments.
+  Post? postById(String id) =>
+      cachedPosts.where((post) => post.id == id).firstOrNull ??
+      posts.where((post) => post.id == id).firstOrNull;
+
+  /// Last saved first.
   List<Post> get favoritePosts => [
-    for (final post in [...posts, ...cachedPosts])
-      if (favoritePostIds.contains(post.id)) post,
+    for (final id in favoritePostIds.toList().reversed) ?postById(id),
   ];
 
   List<Post> get readHistoryPosts => [
-    for (final id in readHistoryPostIds)
-      for (final post in [...posts, ...cachedPosts])
-        if (post.id == id) post,
+    for (final id in readHistoryPostIds) ?postById(id),
   ];
 
   Future<void> _detectNewPost() async {
@@ -330,18 +393,18 @@ class AppController extends ChangeNotifier {
   Future<void> comment(Post post, String body) async {
     final jwt = session?.jwt;
     if (jwt == null) return;
-    await api.createComment(post.id, body, jwt);
+    await _authorized(() => api.createComment(post.id, body, jwt));
   }
 
   Future<void> createDraft(String title, String body) async {
     final jwt = session?.jwt;
     if (jwt == null) return;
-    await api.createDraft(title, body, jwt);
+    await _authorized(() => api.createDraft(title, body, jwt));
   }
 
   Future<void> subscribe() async {
     final user = session;
     if (user?.jwt == null || user?.email == null) return;
-    await api.subscribe(user!.email!, user.jwt);
+    await _authorized(() => api.subscribe(user!.email!, user.jwt));
   }
 }
