@@ -26,6 +26,8 @@ jobs:
         with:
           files: |
             dist/*.apk
+            dist/*.aab
+            dist/*.ipa
             dist/*.dmg
             dist/*.zip
             dist/*.deb
