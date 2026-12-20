@@ -229,10 +229,13 @@ Iterable<String> _splitLong(String sentence) sync* {
 
 final _linePrefix = RegExp(r'^(\s*(?:(?:#{1,6}|[-*+]|\d+[.)]|>)\s+)*)(.*)$');
 
-/// Inline pieces that must reach the reader untouched.
+/// Inline pieces that must reach the reader untouched. The first group are
+/// whole elements; the rest open or close a passage that is translated.
 final _protected = RegExp(
-  r'`+[^`]+`+|!\[[^\]]*\]\([^)]*\)|\]\([^)]*\)|<[^>]+>|https?://\S+|\*\*|__|\[|[*_~|]+',
+  r'(`+[^`]+`+|!\[[^\]]*\]\([^)]*\)|<[^>]+>|https?://[^\s)]+)|'
+  r'\]\([^)]*\)|\[|\*\*|~~|(?<!\w)[*_]+(?=\S)|(?<=\S)[*_]+(?!\w)|[|*_~]+',
 );
+final _word = RegExp(r'\p{L}', unicode: true);
 
 /// Translates the prose of an article, keeping code, links and structure.
 Future<String> translateMarkdown(
@@ -259,32 +262,87 @@ Future<String> translateMarkdown(
   return result.join('\n');
 }
 
+/// Translates a line at once: a sentence cut around its code loses its sense.
+/// The pieces travel as marks that the translator respects.
 Future<String> _translateInline(
   String text,
   Future<String> Function(String text) translate,
 ) async {
-  final result = StringBuffer();
-  Future<void> addProse(String prose) async {
-    final core = prose.trim();
-    if (!core.contains(RegExp(r'\p{L}', unicode: true))) {
-      result.write(prose);
-      return;
+  if (!text.replaceAll(_protected, '').contains(_word)) return text;
+  final pieces = <_Piece>[];
+  final open = <String>{};
+  final marked = text.replaceAllMapped(_protected, (match) {
+    final source = match[0]!;
+    final _Side side;
+    if (match[1] != null) {
+      side = _Side.none;
+    } else if (source.startsWith(']') || open.remove(source)) {
+      side = _Side.close;
+    } else {
+      side = _Side.open;
+      open.add(source);
     }
-    final start = prose.indexOf(core);
-    result
-      ..write(prose.substring(0, start))
-      ..write(await translate(core))
-      ..write(prose.substring(start + core.length));
-  }
+    final index = pieces.length;
+    // Measured with ML Kit: the first form reads as a noun, and the second
+    // keeps its place around the words.
+    final mark = side == _Side.none ? '__${index}__' : '{$index}';
+    pieces.add((mark: mark, source: source, side: side));
+    return mark;
+  });
+  if (pieces.isEmpty) return _translateProse(text, translate);
+  return _restore(await _translateProse(marked, translate), pieces) ??
+      await _translatePieces(text, translate);
+}
 
+enum _Side { none, open, close }
+
+typedef _Piece = ({String mark, String source, _Side side});
+
+/// Puts the pieces back, or returns null when a mark was lost or repeated.
+String? _restore(String translated, List<_Piece> pieces) {
+  var result = translated;
+  for (final (:mark, :source, :side) in pieces) {
+    final at = result.indexOf(mark);
+    if (at < 0 || result.indexOf(mark, at + 1) >= 0) return null;
+    var before = result.substring(0, at);
+    var after = result.substring(at + mark.length);
+    // "** bold **" is not bold: no spaces next to the words inside.
+    if (side == _Side.open) after = after.trimLeft();
+    if (side == _Side.close) before = before.trimRight();
+    result = '$before$source$after';
+  }
+  return result;
+}
+
+/// Less natural, but it cannot lose anything.
+Future<String> _translatePieces(
+  String text,
+  Future<String> Function(String text) translate,
+) async {
+  final result = StringBuffer();
   var last = 0;
   for (final match in _protected.allMatches(text)) {
-    await addProse(text.substring(last, match.start));
-    result.write(match[0]);
+    result
+      ..write(
+        await _translateProse(text.substring(last, match.start), translate),
+      )
+      ..write(match[0]);
     last = match.end;
   }
-  await addProse(text.substring(last));
+  result.write(await _translateProse(text.substring(last), translate));
   return result.toString();
+}
+
+/// Keeps the spaces around the text, which translators drop.
+Future<String> _translateProse(
+  String text,
+  Future<String> Function(String text) translate,
+) async {
+  final core = text.trim();
+  if (!core.contains(_word)) return text;
+  final start = text.indexOf(core);
+  return '${text.substring(0, start)}${await translate(core)}'
+      '${text.substring(start + core.length)}';
 }
 
 const _spanishWords = {

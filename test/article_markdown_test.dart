@@ -209,6 +209,42 @@ void main() {
       );
     });
 
+    test(
+      'translates whole sentences, not the pieces around the code',
+      () async {
+        final asked = <String>[];
+        final result = await translateMarkdown(
+          'Para instalar usa `npm i` y lee [la guia](https://a.b/c).',
+          (text) async {
+            asked.add(text);
+            return 'To install use __0__ and read {1} the guide {2}.';
+          },
+        );
+
+        expect(asked, ['Para instalar usa __0__ y lee {1}la guia{2}.']);
+        expect(
+          result,
+          'To install use `npm i` and read [the guide](https://a.b/c).',
+        );
+      },
+    );
+
+    test('goes piece by piece when the translator loses a mark', () async {
+      final result = await translateMarkdown(
+        'Usa `npm i` **siempre**',
+        (text) async => text.contains('__0__') ? 'Use it' : text.toUpperCase(),
+      );
+      expect(result, 'USA `npm i` **SIEMPRE**');
+    });
+
+    test('does not ask to translate a line without words', () async {
+      final result = await translateMarkdown(
+        '![foto](https://a.b/x.png) `x`\n\n---\n\n1. `y`',
+        (text) => throw StateError('asked for "$text"'),
+      );
+      expect(result, '![foto](https://a.b/x.png) `x`\n\n---\n\n1. `y`');
+    });
+
     test('tells Spanish from English', () {
       expect(
         guessLanguage('Este es un articulo que explica como usar los hooks'),
