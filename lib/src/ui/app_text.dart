@@ -188,8 +188,8 @@ class AppText {
   String get confirmed => es ? 'confirmado' : 'confirmed';
   String get dailyReminder => es ? 'Recordatorio diario' : 'Daily reminder';
   String reminderAt(String time) => es
-      ? 'Un artículo cada día a las $time'
-      : 'One article every day at $time';
+      ? 'Un artículo cada día, sobre las $time'
+      : 'One article every day, around $time';
   String get reminderOff => es
       ? 'Recibe un artículo del archivo cada día'
       : 'Get an article of the archive every day';

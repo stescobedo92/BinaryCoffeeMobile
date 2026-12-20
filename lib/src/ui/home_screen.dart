@@ -93,6 +93,7 @@ class _HomeScreenState extends State<HomeScreen> {
         children: [
           PlayerBar(
             controller: controller,
+            atBottom: false,
             onOpenPodcast: () => _select(_Tab.podcasts),
           ),
           _navigationBar(context),

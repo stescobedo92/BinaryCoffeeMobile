@@ -9,10 +9,18 @@ import 'podcast.dart';
 
 /// What is being heard, reachable from every screen.
 class PlayerBar extends StatelessWidget {
-  const PlayerBar({super.key, required this.controller, this.onOpenPodcast});
+  const PlayerBar({
+    super.key,
+    required this.controller,
+    this.onOpenPodcast,
+    this.atBottom = true,
+  });
 
   final AppController controller;
   final VoidCallback? onOpenPodcast;
+
+  /// Nothing goes below it, so it keeps clear of the system gestures.
+  final bool atBottom;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -21,16 +29,19 @@ class PlayerBar extends StatelessWidget {
       final reading = controller.speech.post != null;
       final episode = controller.podcast.current != null;
       if (!reading && !episode) return const SizedBox.shrink();
-      return SafeArea(
-        top: false,
-        bottom: false,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (reading) _SpeechBar(controller: controller),
-            if (episode)
-              _PodcastBar(podcast: controller.podcast, onOpen: onOpenPodcast),
-          ],
+      return Material(
+        color: Theme.of(context).colorScheme.surfaceContainerHigh,
+        child: SafeArea(
+          top: false,
+          bottom: atBottom,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (reading) _SpeechBar(controller: controller),
+              if (episode)
+                _PodcastBar(podcast: controller.podcast, onOpen: onOpenPodcast),
+            ],
+          ),
         ),
       );
     },
