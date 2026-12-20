@@ -81,8 +81,10 @@ jobs:
       - run: flutter build appbundle --release
       - name: Package APK
         run: |
-          VERSION=${GITHUB_REF_NAME#v}
-          if ! [[ "$VERSION" =~ ^[0-9] ]]; then
+          # Only a tag is a version: a pull request is called "1/merge".
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            VERSION=${GITHUB_REF_NAME#v}
+          else
             VERSION=$(sed -n 's/^version:[[:space:]]*//p' pubspec.yaml | head -n 1 | cut -d+ -f1)
           fi
           VERSION=${VERSION:-1.0.0}
@@ -239,9 +241,9 @@ jobs:
       - run: flutter build linux --release
       - name: Package DEB
         run: |
-          VERSION=${GITHUB_REF_NAME#v}
-          if ! [[ "$VERSION" =~ ^[0-9] ]]; then VERSION=""; fi
-          bash linux/packaging/build-deb.sh $VERSION
+          # Without a tag the script takes the version of pubspec.yaml.
+          if [ "$GITHUB_REF_TYPE" = tag ]; then VERSION=${GITHUB_REF_NAME#v}; fi
+          bash linux/packaging/build-deb.sh ${VERSION:-}
       - uses: actions/upload-artifact@v4
         with:
           name: binary-coffee-linux-deb
