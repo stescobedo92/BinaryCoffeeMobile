@@ -384,7 +384,7 @@ class _HomeScreenState extends State<HomeScreen> {
       if (mounted) showSnack(context, error.toString());
       return true;
     } finally {
-      if (kIsWeb && uri.queryParameters.containsKey('token')) {
+      if (kIsWeb && uri.fragment.contains('token=')) {
         // The token must not stay in the address nor in the history.
         await SystemNavigator.routeInformationUpdated(
           uri: Uri(path: Uri.base.path),

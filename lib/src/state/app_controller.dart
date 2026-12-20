@@ -16,6 +16,7 @@ import 'archive.dart';
 import 'conversations.dart';
 import 'daily_article.dart';
 import 'drafts.dart';
+import 'login_answer.dart';
 import 'notes.dart';
 import 'podcast_controller.dart';
 import 'reading_paths.dart';
@@ -436,15 +437,18 @@ class AppController extends ChangeNotifier {
     await _updateDailyPicks();
   }
 
-  /// Links with a token are only accepted for a while after this: otherwise
-  /// any page could sign the user into an account that is not theirs.
-  Future<void> beginLogin() => store.saveLoginStart(DateTime.now());
+  static const _loginTimeout = Duration(minutes: 10);
 
-  Future<bool> _takePendingLogin() async {
-    final started = await store.loadLoginStart();
-    if (started == null) return false;
-    await store.saveLoginStart(null);
-    return DateTime.now().difference(started) < const Duration(minutes: 10);
+  /// Starts to sign in. Returns the address that must receive the token; only
+  /// that one is accepted, once and for a while.
+  Future<String> beginLogin() async {
+    final random = Random.secure();
+    final request = [
+      for (var i = 0; i < 16; i++)
+        random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ].join();
+    await store.saveLoginRequest(request, DateTime.now());
+    return LoginAnswer.callback(request, page: kIsWeb ? Uri.base : null);
   }
 
   Future<void> loginWithJwt(String jwt) async {
@@ -482,15 +486,15 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  /// Returns false when [uri] does not answer the pending request.
   Future<bool> handleAuthRedirect(Uri uri) async {
-    final fromLink = uri.scheme == 'binarycoffee' && uri.host == 'auth';
-    final fromPage = kIsWeb && uri.origin == Uri.base.origin;
-    if (!fromLink && !fromPage) return false;
-    final fragmentParams = Uri.splitQueryString(uri.fragment);
-    final token = uri.queryParameters['token'] ?? fragmentParams['token'];
-    if (token == null || token.isEmpty) return false;
-    if (!await _takePendingLogin()) return false;
-    await loginWithJwt(token);
+    final answer = LoginAnswer.parse(uri, page: kIsWeb ? Uri.base : null);
+    if (answer == null) return false;
+    final pending = await store.loadLoginRequest();
+    if (pending == null || pending.$1 != answer.request) return false;
+    await store.saveLoginRequest(null, DateTime.now());
+    if (DateTime.now().difference(pending.$2) > _loginTimeout) return false;
+    await loginWithJwt(answer.token);
     return true;
   }
 

@@ -185,6 +185,10 @@ class _ArticleImage extends StatelessWidget {
     final url = uri.hasScheme
         ? uri
         : Uri.parse(BinaryCoffeeApi.apiUrl).resolveUri(uri);
+    // The text comes from other people: only addresses of the web.
+    if (!url.isScheme('https') && !url.isScheme('http')) {
+      return _missing(context, null);
+    }
     return ClipRRect(
       borderRadius: BorderRadius.circular(6),
       child: kIsWeb
@@ -206,11 +210,15 @@ class _ArticleImage extends StatelessWidget {
     );
   }
 
-  Widget _missing(BuildContext context, Uri url) {
+  /// What is left of an image that cannot be shown. [url] is null when it is
+  /// not safe to open it either.
+  Widget _missing(BuildContext context, Uri? url) {
     final description = alt?.trim() ?? '';
-    final name = url.pathSegments.isEmpty ? url.host : url.pathSegments.last;
+    final name = url?.pathSegments.lastOrNull ?? url?.host ?? '';
     return InkWell(
-      onTap: () => launchUrl(url, mode: LaunchMode.externalApplication),
+      onTap: url == null
+          ? null
+          : () => launchUrl(url, mode: LaunchMode.externalApplication),
       child: Padding(
         padding: const EdgeInsets.all(8),
         child: Row(

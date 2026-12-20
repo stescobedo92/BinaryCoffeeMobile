@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
@@ -38,9 +40,17 @@ class _GitHubAuthScreenState extends State<GitHubAuthScreen> {
             return NavigationDecision.navigate;
           },
         ),
-      )
-      ..loadRequest(widget.controller.api.githubAuthorizeUri());
+      );
     _webView = _buildWebView();
+    unawaited(_open());
+  }
+
+  Future<void> _open() async {
+    final callback = await widget.controller.beginLogin();
+    if (!mounted) return;
+    await _webViewController.loadRequest(
+      widget.controller.api.githubAuthorizeUri(callback: callback),
+    );
   }
 
   WebViewWidget _buildWebView() {

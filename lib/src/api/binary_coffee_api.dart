@@ -20,7 +20,6 @@ class BinaryCoffeeApi {
   static const siteUrl = 'https://binarycoffee.dev';
   static const dashboardUrl = 'https://binarycoffee.dev/dashboard';
   static const githubClientId = 'c37fad75ee13b3261065';
-  static const appAuthCallback = 'binarycoffee://auth';
   static const espacioBinarioSpotifyUrl =
       'https://open.spotify.com/show/4Qj5q7Y76QLCtmPaWYv4Yk';
   static const espacioBinarioFeedUrl =
@@ -340,7 +339,7 @@ class BinaryCoffeeApi {
   }
 
   /// [callback] is the address that receives the session token.
-  Uri githubAuthorizeUri({String callback = appAuthCallback}) {
+  Uri githubAuthorizeUri({required String callback}) {
     final redirect = Uri.parse(
       '$dashboardUrl/provider/github',
     ).replace(queryParameters: {'tokenOn': 'true', 'redir': callback});

@@ -229,73 +229,78 @@ class HighlightRail extends StatelessWidget {
         ),
         SizedBox(
           height: 118,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            itemCount: posts.length,
-            separatorBuilder: (_, _) => const SizedBox(width: 10),
-            itemBuilder: (context, index) {
-              final post = posts[index];
-              return SizedBox(
-                width: 250,
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(8),
-                  onTap: () => onOpen(post),
-                  child: Ink(
-                    decoration: BoxDecoration(
-                      color: Theme.of(context).cardColor,
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(
-                        color: Theme.of(
-                          context,
-                        ).dividerColor.withValues(alpha: .35),
+          // The cards paint on this surface, which cuts them at its edges.
+          child: Material(
+            type: MaterialType.transparency,
+            clipBehavior: Clip.hardEdge,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: posts.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 10),
+              itemBuilder: (context, index) {
+                final post = posts[index];
+                return SizedBox(
+                  width: 250,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(8),
+                    onTap: () => onOpen(post),
+                    child: Ink(
+                      decoration: BoxDecoration(
+                        color: Theme.of(context).cardColor,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: Theme.of(
+                            context,
+                          ).dividerColor.withValues(alpha: .35),
+                        ),
+                      ),
+                      padding: const EdgeInsets.all(10),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            caption?.call(post) ?? '#${index + 1}',
+                            style: TextStyle(
+                              color: Theme.of(context).colorScheme.primary,
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            post.title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.bodyMedium
+                                ?.copyWith(fontWeight: FontWeight.w700),
+                          ),
+                          const Spacer(),
+                          if (progress != null)
+                            LinearProgressIndicator(
+                              value: progress!(post),
+                              minHeight: 4,
+                              borderRadius: BorderRadius.circular(2),
+                            )
+                          else
+                            Row(
+                              children: [
+                                Metric(
+                                  icon: Icons.visibility_outlined,
+                                  label: '${post.views}',
+                                ),
+                                const SizedBox(width: 10),
+                                Metric(
+                                  icon: Icons.chat_bubble_outline,
+                                  label: '${post.comments}',
+                                ),
+                              ],
+                            ),
+                        ],
                       ),
                     ),
-                    padding: const EdgeInsets.all(10),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          caption?.call(post) ?? '#${index + 1}',
-                          style: TextStyle(
-                            color: Theme.of(context).colorScheme.primary,
-                            fontWeight: FontWeight.w900,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          post.title,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.bodyMedium
-                              ?.copyWith(fontWeight: FontWeight.w700),
-                        ),
-                        const Spacer(),
-                        if (progress != null)
-                          LinearProgressIndicator(
-                            value: progress!(post),
-                            minHeight: 4,
-                            borderRadius: BorderRadius.circular(2),
-                          )
-                        else
-                          Row(
-                            children: [
-                              Metric(
-                                icon: Icons.visibility_outlined,
-                                label: '${post.views}',
-                              ),
-                              const SizedBox(width: 10),
-                              Metric(
-                                icon: Icons.chat_bubble_outline,
-                                label: '${post.comments}',
-                              ),
-                            ],
-                          ),
-                      ],
-                    ),
                   ),
-                ),
-              );
-            },
+                );
+              },
+            ),
           ),
         ),
         const SizedBox(height: 10),

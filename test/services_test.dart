@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:binary_coffee_mobile/src/api/binary_coffee_api.dart';
 import 'package:binary_coffee_mobile/src/models/podcast_episode.dart';
 import 'package:binary_coffee_mobile/src/services/browser_login.dart';
+import 'package:binary_coffee_mobile/src/state/login_answer.dart';
 import 'package:binary_coffee_mobile/src/state/app_controller.dart';
 import 'package:binary_coffee_mobile/src/state/podcast_controller.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -93,27 +94,77 @@ void main() {
             : null,
       ).api,
     );
-    final link = Uri.parse('binarycoffee://auth?token=JWT');
-
-    test('signs in when the user asked for it', () async {
+    test('signs in when it answers the request of the user', () async {
       final app = controller();
-      await app.beginLogin();
-      expect(await app.handleAuthRedirect(link), isTrue);
+      final callback = await app.beginLogin();
+      expect(callback, startsWith('binarycoffee://auth/'));
+
+      final done = await app.handleAuthRedirect(
+        Uri.parse('$callback?token=JWT'),
+      );
+
+      expect(done, isTrue);
       expect(app.session?.username, 'ana');
     });
 
     test('is ignored when nobody started to sign in', () async {
       final app = controller();
-      expect(await app.handleAuthRedirect(link), isFalse);
+      expect(
+        await app.handleAuthRedirect(Uri.parse('binarycoffee://auth?token=J')),
+        isFalse,
+      );
       expect(app.session, isNull);
+    });
+
+    test('of somebody else is ignored while the user signs in', () async {
+      final app = controller();
+      final callback = await app.beginLogin();
+
+      for (final link in [
+        'binarycoffee://auth?token=EVIL',
+        'binarycoffee://auth/guess?token=EVIL',
+      ]) {
+        expect(
+          await app.handleAuthRedirect(Uri.parse(link)),
+          isFalse,
+          reason: link,
+        );
+      }
+      expect(app.session, isNull);
+
+      // The real answer still works after the attempts.
+      expect(
+        await app.handleAuthRedirect(Uri.parse('$callback?token=JWT')),
+        isTrue,
+      );
     });
 
     test('works only once', () async {
       final app = controller();
-      await app.beginLogin();
-      await app.handleAuthRedirect(link);
+      final answer = Uri.parse('${await app.beginLogin()}?token=JWT');
+      await app.handleAuthRedirect(answer);
       await app.logout();
-      expect(await app.handleAuthRedirect(link), isFalse);
+      expect(await app.handleAuthRedirect(answer), isFalse);
+    });
+
+    test('each attempt has its own address', () async {
+      final app = controller();
+      expect(await app.beginLogin(), isNot(await app.beginLogin()));
+    });
+
+    test('is also recognised in the address of the web page', () {
+      final answer = LoginAnswer.parse(
+        Uri.parse('https://app.example/lector/#/login/abc?token=JWT'),
+        page: Uri.parse('https://app.example/lector/'),
+      );
+      expect((answer?.request, answer?.token), ('abc', 'JWT'));
+      expect(
+        LoginAnswer.parse(
+          Uri.parse('https://evil.example/#/login/abc?token=JWT'),
+          page: Uri.parse('https://app.example/lector/'),
+        ),
+        isNull,
+      );
     });
   });
 

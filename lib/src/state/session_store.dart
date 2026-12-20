@@ -116,17 +116,25 @@ class SessionStore {
         : await prefs.setInt('reminderHour', hour);
   }
 
-  /// Signing in may leave the app, or reload the page on the web.
-  Future<void> saveLoginStart(DateTime? at) async {
+  /// Request to sign in that waits for its answer. It is stored because
+  /// signing in may leave the app, or reload the page on the web.
+  Future<void> saveLoginRequest(String? request, DateTime at) async {
     final prefs = await SharedPreferences.getInstance();
-    at == null
-        ? await prefs.remove('loginStartedAt')
-        : await prefs.setInt('loginStartedAt', at.millisecondsSinceEpoch);
+    if (request == null) {
+      await prefs.remove('loginRequest');
+      await prefs.remove('loginRequestedAt');
+      return;
+    }
+    await prefs.setString('loginRequest', request);
+    await prefs.setInt('loginRequestedAt', at.millisecondsSinceEpoch);
   }
 
-  Future<DateTime?> loadLoginStart() async {
-    final at = (await SharedPreferences.getInstance()).getInt('loginStartedAt');
-    return at == null ? null : DateTime.fromMillisecondsSinceEpoch(at);
+  Future<(String, DateTime)?> loadLoginRequest() async {
+    final prefs = await SharedPreferences.getInstance();
+    final request = prefs.getString('loginRequest');
+    final at = prefs.getInt('loginRequestedAt');
+    if (request == null || at == null) return null;
+    return (request, DateTime.fromMillisecondsSinceEpoch(at));
   }
 
   Future<String> loadLanguageCode() async =>

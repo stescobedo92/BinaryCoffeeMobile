@@ -1,5 +1,6 @@
 import 'package:binary_coffee_mobile/src/content/article_markdown.dart';
 import 'package:binary_coffee_mobile/src/ui/widgets/article_body.dart';
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -100,6 +101,22 @@ void main() {
     ];
     expect(tops, orderedEquals([...tops]..sort()));
     expect(find.text('Tres con x', findRichText: true), findsOneWidget);
+  });
+
+  testWidgets('images with an unsafe address are not loaded nor opened', (
+    tester,
+  ) async {
+    await pump(
+      tester,
+      '![uno](intent://x#Intent;end)\n\n![dos](file:///etc/passwd)',
+    );
+
+    expect(find.byType(CachedNetworkImage), findsNothing);
+    expect(find.text('uno'), findsOneWidget);
+    expect(
+      tester.widgetList<InkWell>(find.byType(InkWell)).map((w) => w.onTap),
+      everyElement(isNull),
+    );
   });
 
   testWidgets('highlighted passages are marked in the text', (tester) async {

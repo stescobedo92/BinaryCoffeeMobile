@@ -86,14 +86,11 @@ Future<void> sharePost(Post post) async {
 /// Signs in with GitHub in the way each platform allows.
 Future<void> signIn(BuildContext context, AppController controller) async {
   final text = context.text;
-  await controller.beginLogin();
   if (kIsWeb) {
     // Comes back to this same page with the token.
-    final here = Uri.base.replace(queryParameters: {}, fragment: '');
+    final callback = await controller.beginLogin();
     await launchUrl(
-      controller.api.githubAuthorizeUri(
-        callback: here.toString().replaceAll(RegExp(r'[?#]+$'), ''),
-      ),
+      controller.api.githubAuthorizeUri(callback: callback),
       webOnlyWindowName: '_self',
     );
     return;

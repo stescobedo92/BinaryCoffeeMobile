@@ -45,9 +45,17 @@ class BinaryCoffeeApp extends StatelessWidget {
             text: AppText(controller.languageCode),
             child: child ?? const SizedBox.shrink(),
           ),
-          home: HomeScreen(controller: controller),
+          // Links are handled by HomeScreen: the address is never a route, so
+          // the app always starts with that screen and only with that one.
+          onGenerateInitialRoutes: (_) => [_home()],
+          onGenerateRoute: (_) => _home(),
         );
       },
     );
   }
+
+  Route<void> _home() => MaterialPageRoute(
+    settings: const RouteSettings(name: '/'),
+    builder: (_) => HomeScreen(controller: controller),
+  );
 }
