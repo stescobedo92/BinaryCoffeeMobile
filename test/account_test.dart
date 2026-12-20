@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:binary_coffee_mobile/src/api/binary_coffee_api.dart';
 import 'package:binary_coffee_mobile/src/models/post.dart';
 import 'package:binary_coffee_mobile/src/models/user_session.dart';
 import 'package:binary_coffee_mobile/src/state/app_controller.dart';
+import 'package:binary_coffee_mobile/src/state/archive.dart';
 import 'package:binary_coffee_mobile/src/state/session_store.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -55,6 +58,54 @@ void main() {
 
       expect(await store.load(), isNull);
       expect(await const FlutterSecureStorage().readAll(), isEmpty);
+    });
+
+    test('that takes forever to unlock does not block the app', () async {
+      final controller = AppController(
+        api: FakeBackend(posts: [postJson(1)]).api,
+        store: _LockedStore(),
+        archiveStorage: _NoStorage(),
+      );
+
+      await controller.init().timeout(const Duration(seconds: 5));
+
+      expect(controller.posts, hasLength(1));
+      expect(controller.session, isNull);
+    });
+
+    test('arrives later and brings the likes of the user', () async {
+      final store = SessionStore();
+      await store.save(session());
+      final backend = FakeBackend(
+        onGraphql: (query, _, _) => query.contains('opinions(')
+            ? {
+                'data': {
+                  'opinions': {
+                    'data': [
+                      {
+                        'attributes': {
+                          'post': {
+                            'data': {'id': '3'},
+                          },
+                        },
+                      },
+                    ],
+                  },
+                },
+              }
+            : null,
+      );
+      final controller = AppController(
+        api: backend.api,
+        store: store,
+        archiveStorage: _NoStorage(),
+      );
+
+      await controller.init();
+      await pumpEventQueue();
+
+      expect(controller.session?.username, 'ana');
+      expect(controller.likedPostIds, {'3'});
     });
 
     test('expired in the server signs the user out', () async {
@@ -161,4 +212,16 @@ void main() {
     expect(backend.queries, hasLength(2));
     expect(backend.queries.join(), isNot(contains('email')));
   });
+}
+
+class _LockedStore extends SessionStore {
+  @override
+  Future<UserSession?> load() => Completer<UserSession?>().future;
+}
+
+class _NoStorage implements ArchiveStorage {
+  @override
+  Future<String?> read() async => null;
+  @override
+  Future<void> write(String content) async {}
 }

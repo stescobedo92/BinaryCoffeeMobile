@@ -108,7 +108,6 @@ class AppController extends ChangeNotifier {
     darkMode = await store.loadDarkMode();
     reminderHour = await store.loadReminderHour();
     languageCode = await store.loadLanguageCode();
-    session = await store.load();
     favoritePostIds
       ..clear()
       ..addAll(await store.loadFavoritePostIds());
@@ -136,12 +135,24 @@ class AppController extends ChangeNotifier {
     initialized = true;
     notifyListeners();
     unawaited(_startReminders());
-    await Future.wait([loadTags(), refresh(), loadHighlights(), syncLikes()]);
+    unawaited(_restoreSession());
+    await Future.wait([loadTags(), refresh(), loadHighlights()]);
     if (!offline) {
       await archive.syncIfNeeded(latestPostId: posts.firstOrNull?.id);
       await refreshConversations();
     }
     await _updateDailyPicks();
+  }
+
+  /// The keyring of the system may ask the user to unlock it: reading does
+  /// not have to wait for that.
+  Future<void> _restoreSession() async {
+    final stored = await store.load();
+    if (stored == null || session != null) return;
+    session = stored;
+    notifyListeners();
+    await syncLikes();
+    await refreshConversations();
   }
 
   Future<void> loadPodcasts() async {
@@ -453,8 +464,8 @@ class AppController extends ChangeNotifier {
 
   Future<void> loginWithJwt(String jwt) async {
     session = await api.getMe(jwt);
-    await store.save(session!);
     notifyListeners();
+    await store.save(session!);
     await syncLikes();
   }
 

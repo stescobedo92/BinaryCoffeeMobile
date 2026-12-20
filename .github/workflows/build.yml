@@ -234,7 +234,7 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
       - name: Install Linux build dependencies
-        run: sudo apt-get update && sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libsecret-1-dev libmpv-dev
+        run: sudo apt-get update && sudo apt-get install -y clang make cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libsecret-1-dev libmpv-dev
       - run: flutter config --enable-linux-desktop
       - run: flutter build linux --release
       - name: Package DEB
